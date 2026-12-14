@@ -13,6 +13,7 @@ import threading
 import traceback
 import wave
 from contextlib import contextmanager
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Callable
 
@@ -34,6 +35,21 @@ from faster_whisper import WhisperModel  # noqa: E402
 from faster_whisper.utils import _MODELS as WHISPER_REPOS  # noqa: E402
 from huggingface_hub import configure_http_backend, scan_cache_dir  # noqa: E402
 from huggingface_hub.utils._http import OfflineAdapter  # noqa: E402
+from huggingface_hub import file_download as _hf_fd  # noqa: E402
+
+# Windows 沒開「開發人員模式」時不能建立 symlink。huggingface_hub 檢查能不能用 symlink 時，
+# 會先記成「可以」再測試，多執行緒同時下載就可能在測試結束前去建 symlink，出現 WinError 1314。
+# 加鎖讓檢查一次只跑一個，其他執行緒會等到正確的結果（不能用就改成直接放檔案）。
+_symlink_check_lock = threading.Lock()
+_orig_are_symlinks_supported = _hf_fd.are_symlinks_supported
+
+
+def _locked_are_symlinks_supported(cache_dir=None):
+    with _symlink_check_lock:
+        return _orig_are_symlinks_supported(cache_dir)
+
+
+_hf_fd.are_symlinks_supported = _locked_are_symlinks_supported
 
 SAMPLE_RATE = 16000
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -86,15 +102,24 @@ def _hub_offline():
         configure_http_backend()
 
 
-def load_offline_first(what: str, loader: Callable, strict: bool):
-    """離線優先：先只用本機檔案；本機沒有才連網下載。strict=True（強制離線）時絕不連網。"""
-    try:
-        with _hub_offline():
-            return loader()
-    except Exception as e:  # noqa: BLE001
+def load_offline_first(what: str, loader: Callable, strict: bool, local_complete: bool = True):
+    """離線優先：先只用本機檔案；本機沒有才連網下載。strict=True（強制離線）時絕不連網。
+
+    local_complete=False 表示本機的模型缺檔案：不先試離線（缺檔時模型可能「載入成功」但結果是錯的），
+    直接連網，把缺少的檔案補下載。
+    """
+    if not local_complete:
         if strict:
-            raise RuntimeError(f"強制離線模式：這台電腦還沒有下載{what}。"
-                               "請先關閉「強制離線」並連上網路處理一次，下載完成後就能離線使用。") from e
+            raise RuntimeError(f"強制離線模式：這台電腦的{what}不完整（下載時中斷或缺少檔案）。"
+                               "請先關閉「強制離線」並連上網路處理一次，補齊後就能離線使用。")
+    else:
+        try:
+            with _hub_offline():
+                return loader()
+        except Exception as e:  # noqa: BLE001
+            if strict:
+                raise RuntimeError(f"強制離線模式：這台電腦還沒有下載{what}。"
+                                   "請先關閉「強制離線」並連上網路處理一次，下載完成後就能離線使用。") from e
     result = loader()
     try:
         model_inventory()  # 剛下載完：把位置記到 data/models.json
@@ -114,6 +139,15 @@ DIARIZATION_LABELS = {
     "pyannote/speaker-diarization-3.1": "設定檔",
     "pyannote/segmentation-3.0": "segmentation-3.0（找出誰在什麼時候說話）",
     "pyannote/wespeaker-voxceleb-resnet34-LM": "wespeaker（聲紋，判斷是不是同一個人）",
+}
+# 每個模型一定要有的檔案。少了其中一個，模型有時還是能「載入成功」，但結果是錯的：
+# 例如 large-v3 少了 preprocessor_config.json，會改用預設的 80 個特徵（它需要 128 個），辨識時才失敗。
+WHISPER_REQUIRED = ("config.json", "model.bin", "tokenizer.json", "vocabulary.*")
+WHISPER_128_MELS = ("large-v3", "large-v3-turbo")  # 只有這兩個有 preprocessor_config.json
+DIARIZATION_REQUIRED = {
+    "pyannote/speaker-diarization-3.1": ("config.yaml",),
+    "pyannote/segmentation-3.0": ("pytorch_model.bin",),
+    "pyannote/wespeaker-voxceleb-resnet34-LM": ("pytorch_model.bin",),
 }
 MODEL_RECORD = Path(__file__).resolve().parent / "data" / "models.json"
 _record_lock = threading.Lock()
@@ -135,6 +169,24 @@ def _label(repo_id: str) -> tuple[str, str] | None:
     if repo_id in DIARIZATION_LABELS:
         return "diarization", DIARIZATION_LABELS[repo_id]
     return None
+
+
+def _required_files(repo_id: str) -> tuple[str, ...]:
+    for name in WHISPER_NAMES:
+        if WHISPER_REPOS.get(name) == repo_id:
+            return WHISPER_REQUIRED + (("preprocessor_config.json",) if name in WHISPER_128_MELS else ())
+    return DIARIZATION_REQUIRED.get(repo_id, ())
+
+
+def _repo_complete(repo) -> bool:
+    """本機這個模型的檔案是否齊全。看 main 指向的版本（離線載入用的就是它）；沒有 main 就看任一版本。"""
+    need = _required_files(repo.repo_id)
+    revisions = [r for r in repo.revisions if "main" in r.refs] or list(repo.revisions)
+    for rev in revisions:
+        names = {f.file_name for f in rev.files}
+        if all(any(fnmatch(n, pattern) for n in names) for pattern in need):
+            return True
+    return False
 
 
 def _read_record() -> dict:
@@ -172,7 +224,8 @@ def _scan_inventory() -> list[dict]:
                 rec["size"] = r.size_on_disk
                 changed = True
             out.append({"kind": info[0], "name": info[1], "repo": r.repo_id, "path": path,
-                        "size": r.size_on_disk, "downloaded": rec["downloaded"]})
+                        "size": r.size_on_disk, "downloaded": rec["downloaded"],
+                        "complete": _repo_complete(r)})
     # 已經被刪掉的模型不再列出
     alive = {m["path"] for m in out}
     for path in [p for p in record if p not in alive]:
@@ -194,7 +247,7 @@ def model_groups(inventory: list[dict]) -> list[dict]:
         for m in inventory:
             if m["repo"] == WHISPER_REPOS[name]:
                 out.append({"name": f"語音辨識模型（{name}）", "detail": m["repo"], "size": m["size"],
-                            "path": m["path"], "downloaded": m["downloaded"], "complete": True})
+                            "path": m["path"], "downloaded": m["downloaded"], "complete": m["complete"]})
                 break
     # pyannote 實際讀的是它自己的資料夾；其他地方的舊副本不列出
     diar_dir = str(cache_dirs()["diarization"])
@@ -206,13 +259,14 @@ def model_groups(inventory: list[dict]) -> list[dict]:
                     "detail": "包含 " + "、".join(models) if models else "只有設定檔",
                     "size": sum(m["size"] for m in parts), "path": diar_dir,
                     "downloaded": max(m["downloaded"] for m in parts),
-                    "complete": all(r in have for r in DIARIZATION_REPOS)})
+                    "complete": all(r in have for r in DIARIZATION_REPOS) and all(m["complete"] for m in parts)})
     return out
 
 
 def cached_models(inventory: list[dict] | None = None) -> dict:
-    """回報本機已下載哪些模型。"""
-    repos = {m["repo"] for m in (model_inventory() if inventory is None else inventory)}
+    """回報本機已下載、而且檔案齊全的模型。"""
+    inventory = model_inventory() if inventory is None else inventory
+    repos = {m["repo"] for m in inventory if m["complete"]}
     return {
         "whisper": [n for n in WHISPER_NAMES if WHISPER_REPOS.get(n) in repos],
         "diarization": all(r in repos for r in DIARIZATION_REPOS),
@@ -244,6 +298,16 @@ _whisper: dict[str, WhisperModel] = {}
 _diarizer = {"token": None, "pipe": None}
 
 
+def _has_incomplete(repo_ids) -> bool:
+    """這些模型裡，有沒有「已經下載過、但缺檔案」的。完全沒下載過的不算（照原本流程，離線找不到就下載）。"""
+    try:
+        inventory = model_inventory()
+    except Exception:  # noqa: BLE001 — 掃描失敗就照原本的離線優先流程
+        traceback.print_exc()
+        return False
+    return any(m["repo"] in repo_ids and not m["complete"] for m in inventory)
+
+
 def get_whisper(name: str, strict_offline: bool = False) -> WhisperModel:
     if name not in _whisper:
         _whisper.clear()  # 只留一個，避免顯示卡記憶體不夠
@@ -253,13 +317,14 @@ def get_whisper(name: str, strict_offline: bool = False) -> WhisperModel:
         _whisper[name] = load_offline_first(
             f"語音辨識模型 {name}",
             lambda: WhisperModel(name, device=DEVICE, compute_type=compute),
-            strict_offline)
+            strict_offline, local_complete=not _has_incomplete([WHISPER_REPOS[name]]))
     return _whisper[name]
 
 
 def get_diarizer(token: str, strict_offline: bool = False):
     if _diarizer["pipe"] is None or _diarizer["token"] != token:
-        pipe = load_offline_first("發言人辨識模型", lambda: _load_pipeline(token), strict_offline)
+        pipe = load_offline_first("發言人辨識模型", lambda: _load_pipeline(token), strict_offline,
+                                  local_complete=not _has_incomplete(DIARIZATION_REPOS))
         pipe.to(torch.device(DEVICE))
         _diarizer.update(token=token, pipe=pipe)
     return _diarizer["pipe"]
