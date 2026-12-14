@@ -58,7 +58,7 @@ ENV_FILE = BASE / ".env"
 
 
 TOKEN_KEYS = ("HF_TOKEN", "HUGGINGFACE_TOKEN", "HUGGING_FACE_HUB_TOKEN")
-DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
 TRUE_WORDS = ("1", "true", "yes", "on")
 
 

@@ -44,7 +44,7 @@
 ```
 HF_TOKEN=hf_xxxxxxxxxxxxxxxx
 OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxx
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-5.4-mini
 ```
 > 舊版只放一行 `hf_xxx` 的寫法也能讀，程式啟動時會自動整理成上面的格式。
 
@@ -77,7 +77,7 @@ OPENAI_MODEL=gpt-4o-mini
 
 每一段的時間和發言人都不會變。結果會放在新的「**逐字稿（AI 潤稿）**」分頁，**原本的逐字稿不會被改動**，兩個版本都可以各自編輯，匯出的是目前正在看的版本。不需要時可以按「刪除潤稿版」。之後的 AI 重點整理會使用潤稿版。
 
-**設定**：到 https://platform.openai.com/api-keys 建立金鑰（`sk-` 開頭），貼到網頁左邊「AI 潤稿設定」，或寫進 `.env` 的 `OPENAI_API_KEY=`。預設模型是 `gpt-4o-mini`，可以在網頁上改（有金鑰時下拉選單會列出可用的模型）。
+**設定**：到 https://platform.openai.com/api-keys 建立金鑰（`sk-` 開頭），貼到網頁左邊「AI 潤稿設定」，或寫進 `.env` 的 `OPENAI_API_KEY=`。預設模型是 `gpt-5.4-mini`，可以在網頁上改（有金鑰時下拉選單會列出可用的模型）。
 
 > ⚠ AI 潤稿會把**逐字稿文字**傳到 OpenAI（錄音檔不會傳），費用由你的 OpenAI 帳戶支付。有保密需求的會議請不要使用。開啟「強制離線」時無法使用。
 > 使用 OpenAI 相容的其他服務時，可以在 `.env` 加 `OPENAI_BASE_URL=https://...`。

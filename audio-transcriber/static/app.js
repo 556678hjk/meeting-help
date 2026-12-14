@@ -13,11 +13,11 @@ let saveTimer = null;
 let hasToken = false;
 let offline = false;
 let cached = { whisper: [], diarization: false };
-let openaiModel = 'gpt-4o-mini';
+let openaiModel = 'gpt-5.4-mini';
 let hasOpenAI = false;
 let openaiList = null; // 這把金鑰可用的模型（向 OpenAI 查詢）
 // 查不到清單時（還沒設定金鑰、沒有網路）先列出常用的
-const COMMON_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'];
+const COMMON_MODELS = ['gpt-5.4-mini', 'gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'];
 
 // ---------------------------------------------------------------- 工具
 const pad = (n, w = 2) => String(n).padStart(w, '0');
