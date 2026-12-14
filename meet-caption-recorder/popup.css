@@ -1,0 +1,21 @@
+body { width: 340px; margin: 0; padding: 12px; font: 13px/1.5 "Microsoft JhengHei", sans-serif; color: #202124; }
+h1 { font-size: 16px; margin: 0 0 8px; }
+h2 { font-size: 14px; margin: 0 0 6px; }
+section { margin-top: 12px; }
+label { display: block; color: #5f6368; margin-bottom: 4px; }
+input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #dadce0; border-radius: 6px; font: inherit; }
+.status { padding: 8px; border-radius: 6px; background: #f1f3f4; }
+.status.ok { background: #e6f4ea; color: #137333; }
+.status.warn { background: #fef7e0; color: #b06000; }
+.session { border: 1px solid #dadce0; border-radius: 6px; padding: 8px; margin-bottom: 6px; }
+.session .meta { color: #5f6368; font-size: 12px; }
+.session .actions { margin-top: 6px; display: flex; gap: 6px; }
+button { padding: 4px 10px; border: none; border-radius: 6px; background: #1a73e8; color: #fff; font: inherit; cursor: pointer; }
+button.secondary { background: #f1f3f4; color: #202124; }
+button.danger { background: #fce8e6; color: #c5221f; }
+.empty { color: #5f6368; }
+.debug { border-top: 1px solid #eee; padding-top: 8px; }
+#debugMsg { color: #5f6368; font-size: 12px; margin-top: 4px; }
+#recBtn { margin-top: 6px; }
+#recBtn.stop { background: #d93025; }
+#recMsg { color: #b06000; font-size: 12px; margin-top: 4px; }

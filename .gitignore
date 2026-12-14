@@ -1,0 +1,16 @@
+# 金鑰（不要上傳）
+.env
+.env.*
+config.json
+
+# 錄音、逐字稿、模型紀錄
+audio-transcriber/data/
+*.m4a
+*.mp3
+*.wav
+*.webm
+
+# Python
+.venv/
+__pycache__/
+*.pyc

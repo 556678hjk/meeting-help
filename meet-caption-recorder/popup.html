@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Meet 字幕記錄器</h1>
+
+  <div id="status" class="status">讀取中…</div>
+
+  <section class="rec">
+    <h2>錄音</h2>
+    <div id="recStatus" class="empty">未錄音</div>
+    <button id="recBtn">● 開始錄音</button>
+    <div id="recMsg"></div>
+  </section>
+
+  <section>
+    <label for="myName">我的名字（逐字稿裡的「你」會換成這個）</label>
+    <input id="myName" type="text" placeholder="例如：王小明">
+  </section>
+
+  <section>
+    <h2>已記錄的會議</h2>
+    <div id="sessions"></div>
+  </section>
+
+  <section class="debug">
+    <button id="debugBtn" class="secondary">複製字幕區 HTML（抓不到字幕時除錯用）</button>
+    <div id="debugMsg"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

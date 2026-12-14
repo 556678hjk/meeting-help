@@ -1,0 +1,430 @@
+"""錄音檔 → 帶時間與發言人的逐字稿。
+
+流程：ffmpeg 轉 16 kHz 單聲道 → faster-whisper 語音辨識（逐字時間）
+     → pyannote 分辨發言人 → 依發言人和停頓把字組成段落。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import traceback
+import wave
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable
+
+# 不要自動帶上電腦裡存的 Hugging Face 權杖（過期的權杖會讓公開模型也下載失敗）；
+# 發言人辨識需要的權杖由網頁設定、明確傳入
+os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+
+import numpy as np
+import torch
+
+# Windows：讓 faster-whisper（CTranslate2）找到 PyTorch 內附的 CUDA / cuDNN DLL
+_torch_lib = Path(torch.__file__).parent / "lib"
+if os.name == "nt" and _torch_lib.exists():
+    os.add_dll_directory(str(_torch_lib))
+    os.environ["PATH"] = str(_torch_lib) + os.pathsep + os.environ.get("PATH", "")
+
+import requests  # noqa: E402
+from faster_whisper import WhisperModel  # noqa: E402
+from faster_whisper.utils import _MODELS as WHISPER_REPOS  # noqa: E402
+from huggingface_hub import configure_http_backend, scan_cache_dir  # noqa: E402
+from huggingface_hub.utils._http import OfflineAdapter  # noqa: E402
+
+SAMPLE_RATE = 16000
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+ZH_PROMPT = "以下是繁體中文的會議錄音逐字稿，使用台灣用語和全形標點符號。"
+
+Progress = Callable[[str, float], None]  # (階段說明, 0~1 的整體進度)
+
+
+def device_info() -> dict:
+    info = {"device": DEVICE, "gpu": None}
+    if DEVICE == "cuda":
+        info["gpu"] = torch.cuda.get_device_name(0)
+    return info
+
+
+# ---------------------------------------------------------------- 音訊
+def to_wav(src: Path, dst: Path) -> None:
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+           "-i", str(src), "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "wav", str(dst)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError("無法讀取這個音訊檔：" + (r.stderr.strip() or "ffmpeg 失敗"))
+
+
+def load_wav(path: Path) -> np.ndarray:
+    with wave.open(str(path), "rb") as w:
+        data = w.readframes(w.getnframes())
+    return np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+# ---------------------------------------------------------------- 離線模式
+DIARIZATION_REPOS = ("pyannote/speaker-diarization-3.1", "pyannote/segmentation-3.0",
+                     "pyannote/wespeaker-voxceleb-resnet34-LM")
+
+
+def _offline_session() -> requests.Session:
+    s = requests.Session()
+    s.mount("http://", OfflineAdapter())
+    s.mount("https://", OfflineAdapter())
+    return s
+
+
+@contextmanager
+def _hub_offline():
+    """這段期間 Hugging Face 的所有連線都會被擋下，只能用本機已下載的模型。"""
+    configure_http_backend(_offline_session)
+    try:
+        yield
+    finally:
+        configure_http_backend()
+
+
+def load_offline_first(what: str, loader: Callable, strict: bool):
+    """離線優先：先只用本機檔案；本機沒有才連網下載。strict=True（強制離線）時絕不連網。"""
+    try:
+        with _hub_offline():
+            return loader()
+    except Exception as e:  # noqa: BLE001
+        if strict:
+            raise RuntimeError(f"強制離線模式：這台電腦還沒有下載{what}。"
+                               "請先關閉「強制離線」並連上網路處理一次，下載完成後就能離線使用。") from e
+    result = loader()
+    try:
+        model_inventory()  # 剛下載完：把位置記到 data/models.json
+    except Exception:  # noqa: BLE001 — 記錄失敗不影響處理
+        traceback.print_exc()
+    return result
+
+
+# ---------------------------------------------------------------- 本機模型清單
+WHISPER_NAMES = ("large-v3", "large-v3-turbo", "medium", "small")
+# 預估下載容量（位元組），用在下載前的確認視窗
+WHISPER_SIZES = {"large-v3": 3_090_000_000, "large-v3-turbo": 1_620_000_000,
+                 "medium": 1_530_000_000, "small": 484_000_000}
+DIARIZATION_SIZE = 33_000_000
+# 發言人辨識由一個設定檔 + 兩個模型組成，缺一不可
+DIARIZATION_LABELS = {
+    "pyannote/speaker-diarization-3.1": "設定檔",
+    "pyannote/segmentation-3.0": "segmentation-3.0（找出誰在什麼時候說話）",
+    "pyannote/wespeaker-voxceleb-resnet34-LM": "wespeaker（聲紋，判斷是不是同一個人）",
+}
+MODEL_RECORD = Path(__file__).resolve().parent / "data" / "models.json"
+_record_lock = threading.Lock()
+
+
+def cache_dirs() -> dict[str, Path]:
+    """模型下載到哪裡：Whisper 用 Hugging Face 的資料夾，pyannote 用自己的資料夾。"""
+    from huggingface_hub.constants import HF_HUB_CACHE
+    from pyannote.audio.core.model import CACHE_DIR as PYANNOTE_CACHE
+
+    return {"whisper": Path(HF_HUB_CACHE).resolve(), "diarization": Path(PYANNOTE_CACHE).resolve()}
+
+
+def _label(repo_id: str) -> tuple[str, str] | None:
+    """(種類, 顯示名稱)；和這個工具無關的模型回傳 None。"""
+    for name in WHISPER_NAMES:
+        if WHISPER_REPOS.get(name) == repo_id:
+            return "whisper", f"語音辨識 {name}"
+    if repo_id in DIARIZATION_LABELS:
+        return "diarization", DIARIZATION_LABELS[repo_id]
+    return None
+
+
+def _read_record() -> dict:
+    try:
+        return json.loads(MODEL_RECORD.read_text("utf-8"))
+    except Exception:  # noqa: BLE001 — 還沒有紀錄或檔案壞掉
+        return {}
+
+
+def model_inventory() -> list[dict]:
+    """掃描本機已下載的模型（位置、大小），並把新發現的寫進 data/models.json。"""
+    with _record_lock:
+        return _scan_inventory()
+
+
+def _scan_inventory() -> list[dict]:
+    record = _read_record()
+    changed = False
+    out = []
+    for cache in dict.fromkeys(cache_dirs().values()):
+        try:
+            repos = scan_cache_dir(cache).repos
+        except Exception:  # noqa: BLE001 — 還沒有這個快取資料夾
+            continue
+        for r in repos:
+            info = _label(r.repo_id)
+            if not info or r.size_on_disk <= 0:
+                continue
+            path = str(Path(r.repo_path).resolve())
+            rec = record.get(path)
+            if not rec:  # 第一次看到：用資料夾最後修改時間當作下載時間
+                rec = record[path] = {"repo": r.repo_id, "downloaded": round(r.last_modified)}
+                changed = True
+            if rec.get("size") != r.size_on_disk:
+                rec["size"] = r.size_on_disk
+                changed = True
+            out.append({"kind": info[0], "name": info[1], "repo": r.repo_id, "path": path,
+                        "size": r.size_on_disk, "downloaded": rec["downloaded"]})
+    # 已經被刪掉的模型不再列出
+    alive = {m["path"] for m in out}
+    for path in [p for p in record if p not in alive]:
+        record.pop(path)
+        changed = True
+    if changed:
+        MODEL_RECORD.parent.mkdir(parents=True, exist_ok=True)
+        tmp = MODEL_RECORD.with_suffix(".tmp")
+        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, MODEL_RECORD)
+    out.sort(key=lambda m: (m["kind"] != "whisper", m["name"]))
+    return out
+
+
+def model_groups(inventory: list[dict]) -> list[dict]:
+    """給網頁看的清單：每個語音辨識模型一列，發言人辨識合併成一列。"""
+    out = []
+    for name in WHISPER_NAMES:
+        for m in inventory:
+            if m["repo"] == WHISPER_REPOS[name]:
+                out.append({"name": f"語音辨識模型（{name}）", "detail": m["repo"], "size": m["size"],
+                            "path": m["path"], "downloaded": m["downloaded"], "complete": True})
+                break
+    # pyannote 實際讀的是它自己的資料夾；其他地方的舊副本不列出
+    diar_dir = str(cache_dirs()["diarization"])
+    parts = [m for m in inventory if m["kind"] == "diarization" and m["path"].startswith(diar_dir)]
+    if parts:
+        have = {m["repo"] for m in parts}
+        models = [DIARIZATION_LABELS[r] for r in DIARIZATION_REPOS[1:] if r in have]
+        out.append({"name": "發言人辨識模型（pyannote 3.1）",
+                    "detail": "包含 " + "、".join(models) if models else "只有設定檔",
+                    "size": sum(m["size"] for m in parts), "path": diar_dir,
+                    "downloaded": max(m["downloaded"] for m in parts),
+                    "complete": all(r in have for r in DIARIZATION_REPOS)})
+    return out
+
+
+def cached_models(inventory: list[dict] | None = None) -> dict:
+    """回報本機已下載哪些模型。"""
+    repos = {m["repo"] for m in (model_inventory() if inventory is None else inventory)}
+    return {
+        "whisper": [n for n in WHISPER_NAMES if WHISPER_REPOS.get(n) in repos],
+        "diarization": all(r in repos for r in DIARIZATION_REPOS),
+    }
+
+
+def download_plan(model: str, diarize: bool) -> dict:
+    """處理前要先下載哪些模型、預估多大、存到哪裡、磁碟還剩多少空間。"""
+    have = cached_models()
+    dirs = cache_dirs()
+    items = []
+    if model not in have["whisper"]:
+        items.append({"name": f"語音辨識模型 {model}", "repo": WHISPER_REPOS[model],
+                      "size": WHISPER_SIZES[model], "path": str(dirs["whisper"])})
+    if diarize and not have["diarization"]:
+        items.append({"name": "發言人辨識模型（pyannote）", "repo": DIARIZATION_REPOS[0],
+                      "size": DIARIZATION_SIZE, "path": str(dirs["diarization"])})
+    for it in items:
+        p = Path(it["path"])
+        while not p.exists() and p.parent != p:  # 資料夾還沒建立：看它所在的磁碟
+            p = p.parent
+        it["free"] = shutil.disk_usage(p).free
+    return {"items": items, "total": sum(it["size"] for it in items)}
+
+
+# ---------------------------------------------------------------- 模型（載入一次，重複使用）
+_lock = threading.Lock()
+_whisper: dict[str, WhisperModel] = {}
+_diarizer = {"token": None, "pipe": None}
+
+
+def get_whisper(name: str, strict_offline: bool = False) -> WhisperModel:
+    if name not in _whisper:
+        _whisper.clear()  # 只留一個，避免顯示卡記憶體不夠
+        if DEVICE == "cuda":
+            torch.cuda.empty_cache()
+        compute = "float16" if DEVICE == "cuda" else "int8"
+        _whisper[name] = load_offline_first(
+            f"語音辨識模型 {name}",
+            lambda: WhisperModel(name, device=DEVICE, compute_type=compute),
+            strict_offline)
+    return _whisper[name]
+
+
+def get_diarizer(token: str, strict_offline: bool = False):
+    if _diarizer["pipe"] is None or _diarizer["token"] != token:
+        pipe = load_offline_first("發言人辨識模型", lambda: _load_pipeline(token), strict_offline)
+        pipe.to(torch.device(DEVICE))
+        _diarizer.update(token=token, pipe=pipe)
+    return _diarizer["pipe"]
+
+
+def _load_pipeline(token: str):
+    from pyannote.audio import Pipeline
+
+    msg = ("無法下載發言人辨識模型。請確認 Hugging Face 權杖正確，並已登入後在 "
+           "https://huggingface.co/pyannote/speaker-diarization-3.1 和 "
+           "https://huggingface.co/pyannote/segmentation-3.0 兩個頁面都同意使用條款。")
+    try:
+        pipe = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=token)
+    except AttributeError as e:  # 子模型下載失敗時 pyannote 會丟出這個
+        raise RuntimeError(msg) from e
+    if pipe is None:
+        raise RuntimeError(msg)
+    return pipe
+
+
+# ---------------------------------------------------------------- 各步驟
+def transcribe(audio: np.ndarray, model_name: str, language: str | None,
+               progress: Callable[[float], None], strict_offline: bool = False,
+               ) -> tuple[list[tuple[float, float, str]], str]:
+    model = get_whisper(model_name, strict_offline)
+    segments, info = model.transcribe(
+        audio,
+        language=language,
+        initial_prompt=ZH_PROMPT if language in (None, "zh") else None,
+        word_timestamps=True,
+        vad_filter=True,
+        condition_on_previous_text=False,  # 降低重複句子的機率
+        beam_size=5,
+    )
+    duration = max(info.duration, 1e-6)
+    words: list[tuple[float, float, str]] = []
+    for seg in segments:
+        if seg.words:
+            words.extend((w.start, w.end, w.word) for w in seg.words)
+        else:
+            words.append((seg.start, seg.end, seg.text))
+        progress(min(seg.end / duration, 1.0))
+    return words, info.language
+
+
+def diarize(audio: np.ndarray, token: str, num_speakers: int | None,
+            progress: Callable[[float], None], strict_offline: bool = False) -> list[tuple[float, float, str]]:
+    pipe = get_diarizer(token, strict_offline)
+    weights = {"segmentation": (0.0, 0.3), "speaker_counting": (0.3, 0.35),
+               "embeddings": (0.35, 0.95), "discrete_diarization": (0.95, 1.0)}
+
+    def hook(step_name, _artifact, file=None, total=None, completed=None):
+        lo, hi = weights.get(step_name, (0.0, 0.0))
+        frac = (completed / total) if total and completed is not None else 1.0
+        progress(lo + (hi - lo) * frac)
+
+    kwargs = {"num_speakers": num_speakers} if num_speakers else {}
+    waveform = torch.from_numpy(audio).unsqueeze(0)
+    result = pipe({"waveform": waveform, "sample_rate": SAMPLE_RATE}, hook=hook, **kwargs)
+    return [(t.start, t.end, spk) for t, _, spk in result.itertracks(yield_label=True)]
+
+
+def assign_speakers(words, turns) -> list[str | None]:
+    """每個字給重疊時間最長的發言人；沒有重疊就給時間最近的。"""
+    if not turns:
+        return [None] * len(words)
+    starts = np.array([t[0] for t in turns])
+    ends = np.array([t[1] for t in turns])
+    labels = [t[2] for t in turns]
+    out = []
+    for ws, we, _ in words:
+        overlap = np.minimum(ends, we) - np.maximum(starts, ws)
+        i = int(np.argmax(overlap))
+        if overlap[i] <= 0:
+            mid = (ws + we) / 2
+            i = int(np.argmin(np.minimum(np.abs(starts - mid), np.abs(ends - mid))))
+        out.append(labels[i])
+    return out
+
+
+SENTENCE_END = tuple("。！？.!?")
+
+
+def build_segments(words, speakers) -> list[dict]:
+    segs: list[dict] = []
+    for (ws, we, text), spk in zip(words, speakers):
+        cur = segs[-1] if segs else None
+        new = (
+            cur is None
+            or spk != cur["raw_speaker"]
+            or ws - cur["end"] > 1.5                                           # 停頓太久
+            or (we - cur["start"] > 30 and cur["text"].rstrip().endswith(SENTENCE_END))
+            or we - cur["start"] > 60                                          # 太長強制切段
+        )
+        if new:
+            segs.append({"start": ws, "end": we, "raw_speaker": spk, "text": text})
+        else:
+            cur["end"] = we
+            cur["text"] += text
+    for s in segs:
+        s["text"] = s["text"].strip()
+    return [s for s in segs if s["text"]]
+
+
+_CJK = r"[㐀-鿿豈-﫿]"
+_PUNCT = {",": "，", "?": "？", "!": "！", ":": "：", ";": "；"}
+
+
+def fullwidth_punct(text: str) -> str:
+    """中文字旁邊的半形標點改成全形，例如「好,我」→「好，我」。"""
+    import re
+    return re.sub(rf"(?<={_CJK})\s*([,?!:;])\s*|\s*([,?!:;])\s*(?={_CJK})",
+                  lambda m: _PUNCT[m.group(1) or m.group(2)], text)
+
+
+# ---------------------------------------------------------------- 主流程
+def run(src: Path, work_dir: Path, *, model: str = "large-v3", language: str | None = "zh",
+        num_speakers: int | None = None, hf_token: str | None = None,
+        traditional: bool = True, strict_offline: bool = False,
+        progress: Progress = lambda s, p: None) -> dict:
+    with _lock:  # 一次只處理一個檔案（共用顯示卡）
+        wav = work_dir / "_16k.wav"
+        progress("轉換音訊格式", 0.01)
+        to_wav(src, wav)
+        audio = load_wav(wav)
+        wav.unlink(missing_ok=True)
+        duration = len(audio) / SAMPLE_RATE
+
+        diar_on = bool(hf_token)
+        t_end = 0.65 if diar_on else 0.95
+        progress("載入語音辨識模型（沒下載過的話會先下載，約 3 GB）", 0.03)
+        words, lang = transcribe(audio, model, language,
+                                 lambda f: progress("語音辨識中", 0.05 + f * (t_end - 0.05)), strict_offline)
+
+        turns = []
+        if diar_on:
+            progress("載入發言人辨識模型", t_end)
+            turns = diarize(audio, hf_token, num_speakers,
+                            lambda f: progress("分辨發言人中", t_end + f * (0.97 - t_end)), strict_offline)
+
+        progress("整理逐字稿", 0.98)
+        segs = build_segments(words, assign_speakers(words, turns))
+
+        # 發言人代號照出現順序編號：S1, S2, ...
+        ids: dict[str | None, str] = {}
+        for s in segs:
+            raw = s.pop("raw_speaker")
+            if raw not in ids:
+                ids[raw] = f"S{len(ids) + 1}"
+            s["speaker"] = ids[raw]
+            s["start"], s["end"] = round(s["start"], 2), round(s["end"], 2)
+
+        if lang == "zh":
+            cc = None
+            if traditional:
+                from opencc import OpenCC
+                cc = OpenCC("s2twp")
+            for s in segs:
+                s["text"] = fullwidth_punct(cc.convert(s["text"]) if cc else s["text"])
+
+        speakers = {sid: (f"講者 {sid[1:]}" if diar_on else "講者") for sid in ids.values()}
+        return {
+            "duration": round(duration, 2),
+            "language": lang,
+            "diarized": diar_on,
+            "speakers": speakers,
+            "segments": segs,
+        }

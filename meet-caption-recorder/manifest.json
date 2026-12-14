@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Meet 字幕記錄器",
+  "version": "1.1.0",
+  "description": "把 Google Meet 的即時字幕和發言人姓名記錄下來，匯出成逐字稿，也可以錄下會議聲音。資料只存在本機。",
+  "permissions": ["storage", "tabCapture", "offscreen", "downloads"],
+  "host_permissions": ["https://meet.google.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Meet 字幕記錄器",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

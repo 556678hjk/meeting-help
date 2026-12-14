@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>會議錄音逐字稿</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>會議錄音逐字稿</h1>
+    <span id="deviceInfo" class="chip">偵測中…</span>
+    <a id="modelInfo" class="chip link" href="#modelCard" title="已經下載到這台電腦的模型，可以離線使用"></a>
+    <label class="offline" title="打開後完全不連網，只使用已下載的模型">
+      <input id="offlineToggle" type="checkbox"> 強制離線
+    </label>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <!-- 上傳 -->
+      <section class="card">
+        <h2>新增錄音檔</h2>
+        <label id="drop" class="drop">
+          <input id="fileInput" type="file" accept="audio/*,video/*,.webm,.m4a,.mp3,.wav,.mp4,.ogg,.flac" hidden>
+          <div id="dropText">把錄音檔拖到這裡，或<u>點這裡選擇檔案</u><br><small>支援 webm、mp3、m4a、wav、mp4…</small></div>
+        </label>
+
+        <div class="opts">
+          <label>語言
+            <select id="optLang">
+              <option value="zh">中文</option>
+              <option value="en">英文</option>
+              <option value="">自動偵測</option>
+            </select>
+          </label>
+          <label>發言人數
+            <select id="optSpk">
+              <option value="0">自動判斷</option>
+              <option>2</option><option>3</option><option>4</option><option>5</option>
+              <option>6</option><option>7</option><option>8</option>
+            </select>
+          </label>
+          <label class="full">辨識模型
+            <select id="optModel">
+              <option value="large-v3">large-v3（最準確，建議使用）</option>
+              <option value="large-v3-turbo">large-v3-turbo（快很多，準確度稍低）</option>
+              <option value="medium">medium（較快）</option>
+              <option value="small">small（最快，準確度低）</option>
+            </select>
+          </label>
+          <label class="check"><input id="optTrad" type="checkbox" checked> 轉成繁體中文（台灣用語）</label>
+          <label class="check"><input id="optDiar" type="checkbox" checked> 分辨發言人</label>
+        </div>
+        <button id="startBtn" class="primary" disabled>開始轉逐字稿</button>
+      </section>
+
+      <!-- Hugging Face 權杖（分辨發言人需要） -->
+      <section id="tokenCard" class="card warn" hidden>
+        <h2>設定發言人辨識</h2>
+        <div id="tokenMsg" class="key-msg" hidden></div>
+        <p>分辨發言人需要一個免費的 Hugging Face 權杖，只需要設定一次：</p>
+        <ol>
+          <li>到 <a href="https://huggingface.co/join" target="_blank" rel="noopener">huggingface.co</a> 註冊帳號</li>
+          <li>分別打開 <a href="https://huggingface.co/pyannote/speaker-diarization-3.1" target="_blank" rel="noopener">speaker-diarization-3.1</a> 和 <a href="https://huggingface.co/pyannote/segmentation-3.0" target="_blank" rel="noopener">segmentation-3.0</a>，填寫表單並同意使用條款</li>
+          <li>到 <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">Access Tokens</a> 建立一個 <b>Read</b> 權杖，貼到下面</li>
+        </ol>
+        <div class="row">
+          <input id="tokenInput" type="password" placeholder="hf_xxxxxxxx">
+          <button id="tokenBtn" class="primary" disabled>儲存</button>
+        </div>
+        <div id="tokenCheck" class="key-check"></div>
+        <small>沒有設定也可以轉逐字稿，只是不會分辨發言人。</small>
+      </section>
+
+      <!-- AI 潤稿設定 -->
+      <section id="openaiCard" class="card">
+        <h2>AI 潤稿設定（OpenAI）</h2>
+        <div id="openaiMsg" class="key-msg" hidden></div>
+        <p class="muted small">用 OpenAI 的語言模型修正錯字、刪除語助詞、修正斷句。會把<b>逐字稿文字</b>傳到 OpenAI（不會傳錄音），使用量由你的 OpenAI 帳戶付費。</p>
+        <div id="openaiSet" hidden>
+          <div class="row ok-row"><span id="openaiState">✓ 已設定 API 金鑰</span><button id="openaiClear">清除</button></div>
+        </div>
+        <div id="openaiUnset">
+          <small>到 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> 建立金鑰（<code>sk-</code> 開頭），貼到下面：</small>
+          <div class="row">
+            <input id="openaiKey" type="password" placeholder="sk-xxxxxxxx" autocomplete="off">
+            <button id="openaiSave" class="primary" disabled>儲存</button>
+          </div>
+          <div id="openaiCheck" class="key-check"></div>
+        </div>
+        <label class="field">預設模型 <span id="openaiModelSaved" class="small"></span>
+          <select id="openaiModel"></select>
+        </label>
+        <small id="openaiModelHint" class="muted"></small>
+        <div class="field">Prompt（給 AI 的指示）</div>
+        <div class="prompt-rows">
+          <div class="prompt-row">
+            <span>AI 潤稿</span><span id="polishPromptState" class="badge">預設</span>
+            <button data-prompt="polish">編輯</button>
+          </div>
+          <div class="prompt-row">
+            <span>AI 重點整理</span><span id="summaryPromptState" class="badge">預設</span>
+            <button data-prompt="summary">編輯</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 本機模型 -->
+      <section id="modelCard" class="card">
+        <h2>本機模型</h2>
+        <div id="modelList" class="muted">讀取中…</div>
+      </section>
+
+      <!-- 工作清單 -->
+      <section class="card">
+        <h2>逐字稿清單</h2>
+        <div id="jobList"><div class="muted">還沒有任何檔案</div></div>
+      </section>
+    </aside>
+
+    <main id="main">
+      <div id="empty" class="empty">
+        <p>從左邊上傳錄音檔，完成後在這裡檢視和編輯逐字稿。</p>
+      </div>
+
+      <div id="viewer" hidden>
+        <div class="viewer-head">
+          <div class="v-title">
+            <h2 id="vTitle"></h2>
+            <div id="vMeta" class="muted"></div>
+          </div>
+          <div class="toolbar">
+            <div class="group">
+              <span class="muted small">匯出</span>
+              <button data-export="txt">TXT</button>
+              <button data-export="srt">SRT 字幕</button>
+              <button data-export="csv">CSV（Excel）</button>
+            </div>
+          </div>
+          <div class="ai-actions">
+            <button id="polishBtn" class="ai">✨ AI 潤稿</button>
+            <button id="summaryBtn" class="ai">📋 AI 重點整理</button>
+            <button id="unpolishBtn" hidden title="刪除 AI 潤稿版，原本的逐字稿不受影響">🗑 刪除潤稿版</button>
+          </div>
+        </div>
+
+        <div id="polishBar" class="polish-bar" hidden>
+          <span id="polishText"></span>
+          <div class="bar"><div></div></div>
+        </div>
+        <div id="summaryBar" class="polish-bar" hidden>
+          <span id="summaryText"></span>
+          <div class="bar"><div></div></div>
+        </div>
+
+        <div class="player">
+          <audio id="audio" controls preload="metadata"></audio>
+          <label class="check"><input id="follow" type="checkbox" checked> 跟著播放捲動</label>
+        </div>
+
+        <div class="tabs">
+          <button data-tab="transcript" class="on">逐字稿</button>
+          <button id="polishedTab" data-tab="polished">逐字稿（AI 潤稿）</button>
+          <button data-tab="summary">重點整理</button>
+          <span id="saveState" class="muted small"></span>
+        </div>
+
+        <div id="tabTranscript">
+          <div id="speakersBar" class="speakers">
+            <span class="muted">發言人（點名字可以改成真實姓名）：</span>
+            <div id="speakerList"></div>
+          </div>
+          <div id="segments" class="segments"></div>
+        </div>
+
+        <div id="tabSummary" class="summary" hidden></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 下載模型前的確認 -->
+  <dialog id="dlDialog">
+    <form method="dialog">
+      <h2>需要先下載模型</h2>
+      <p>這次處理需要的模型還沒有下載到這台電腦，開始前會先自動下載（只需要一次，之後可以離線使用）：</p>
+      <table class="dl-table">
+        <thead><tr><th>模型</th><th>預估大小</th></tr></thead>
+        <tbody id="dlItems"></tbody>
+        <tfoot><tr><th>合計</th><th id="dlTotal"></th></tr></tfoot>
+      </table>
+      <div id="dlWhere" class="muted small"></div>
+      <div id="dlWarn" class="err"></div>
+      <div class="dialog-actions">
+        <button value="cancel">取消</button>
+        <button id="dlOk" value="ok" class="primary">下載並開始</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- AI 潤稿確認 -->
+  <dialog id="polishDialog">
+    <form method="dialog">
+      <h2>✨ AI 潤稿</h2>
+      <p>會用 OpenAI 的語言模型：</p>
+      <ul>
+        <li>修正錯字（同音、近音字）</li>
+        <li>刪除語助詞（嗯、呃、那個、就是…）和口吃重複</li>
+        <li>修正斷句位置（被切在中間的句子）</li>
+      </ul>
+      <label class="field">模型
+        <select id="polishModel"></select>
+      </label>
+      <label class="field">人名、專有名詞（選填，讓錯字比較好修）
+        <textarea id="polishGlossary" rows="3" placeholder="例如：王小明、陳經理、Kubernetes、OKR"></textarea>
+      </label>
+      <p class="muted small" id="polishInfo"></p>
+      <p class="muted small">會把原本逐字稿的文字（約 <span id="polishChars"></span> 字）傳到 OpenAI。結果會放在新的「逐字稿（AI 潤稿）」分頁，原本的逐字稿不會被改動。</p>
+      <div class="dialog-actions">
+        <button value="cancel">取消</button>
+        <button value="ok" class="primary">開始潤稿</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 編輯 prompt -->
+  <dialog id="promptDialog" class="wide">
+    <form method="dialog">
+      <h2 id="promptTitle"></h2>
+      <div class="prompt-mode">
+        <label><input type="radio" name="promptMode" value="default"> 使用預設 prompt</label>
+        <label><input type="radio" name="promptMode" value="custom"> 使用自訂 prompt</label>
+        <button type="button" id="promptReset" class="small-btn">從預設內容重新開始</button>
+      </div>
+      <textarea id="promptText" rows="16" spellcheck="false"></textarea>
+      <details class="prompt-format">
+        <summary>固定加在後面的輸出格式（不用寫，也不能改）</summary>
+        <pre id="promptFormat"></pre>
+      </details>
+      <p class="muted small">程式需要靠輸出格式讀取結果，所以這段一定會自動加在你的 prompt 後面。潤稿時填的「人名、專有名詞」也會自動加上。</p>
+      <div class="dialog-actions">
+        <button value="cancel">取消</button>
+        <button value="ok" class="primary">儲存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- AI 重點整理確認 -->
+  <dialog id="summaryDialog">
+    <form method="dialog">
+      <h2>📋 AI 重點整理</h2>
+      <p>會用 OpenAI 的語言模型整理出：</p>
+      <ul>
+        <li>會議時間（錄音檔的建立時間）、會議目的</li>
+        <li>會議重點、會議結論</li>
+        <li>各發言人重點整理、各發言人待辦事項（可以勾選完成）</li>
+      </ul>
+      <label class="field">模型
+        <select id="summaryModel"></select>
+      </label>
+      <p class="muted small" id="summaryInfo"></p>
+      <p class="muted small">會把這份逐字稿的文字（約 <span id="summaryChars"></span> 字）傳到 OpenAI。建議先把「講者 1」改成真名再整理，結果會用真名。<span id="summarySrc"></span></p>
+      <div class="dialog-actions">
+        <button value="cancel">取消</button>
+        <button value="ok" class="primary">開始整理</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
