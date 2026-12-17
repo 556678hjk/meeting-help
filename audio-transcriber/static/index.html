@@ -20,11 +20,39 @@
     <aside>
       <!-- 上傳 -->
       <section class="card">
-        <h2>新增錄音檔</h2>
+        <h2>新增逐字稿</h2>
+        <div id="rec" class="rec">
+          <button id="recBtn" class="rec-btn" title="用電腦的麥克風錄音，按停止後自動轉逐字稿">● 一鍵錄音</button>
+          <div id="recPanel" class="rec-panel" hidden>
+            <div class="rec-status">
+              <span id="recDot" class="rec-dot"></span>
+              <span id="recTime" class="rec-time">00:00:00</span>
+              <div class="meter" title="麥克風音量"><div id="recLevel"></div></div>
+            </div>
+            <div class="rec-actions">
+              <button id="recPause">⏸ 暫停</button>
+              <button id="recStop" class="primary">■ 停止並轉逐字稿</button>
+              <button id="recCancel" class="link-btn" title="刪掉這段錄音，不轉逐字稿">放棄</button>
+            </div>
+            <small class="muted">錄音中請不要關掉這個視窗。下面的選項停止前都可以改。</small>
+          </div>
+          <div id="recErr" class="err small" hidden></div>
+          <div id="recSaved" class="ok small" hidden></div>
+          <div class="rec-dir">
+            <span class="muted small">錄音存放位置：</span>
+            <span id="recDir" class="path small"></span>
+            <div class="row">
+              <button id="recDirPick" title="選擇錄音要存到哪個資料夾">變更</button>
+              <button id="recDirOpen">開啟資料夾</button>
+            </div>
+          </div>
+        </div>
+        <div class="or"><span>或上傳錄音檔</span></div>
         <label id="drop" class="drop">
           <input id="fileInput" type="file" accept="audio/*,video/*,.webm,.m4a,.mp3,.wav,.mp4,.ogg,.flac" hidden>
           <div id="dropText">把錄音檔拖到這裡，或<u>點這裡選擇檔案</u><br><small>支援 webm、mp3、m4a、wav、mp4…</small></div>
         </label>
+        <button id="pickBtn" class="pick-btn">📂 選擇錄音檔…</button>
 
         <div class="opts">
           <label>語言

@@ -71,6 +71,10 @@ def main() -> None:
 
     def on_closing():
         # 只有這個視窗自己開的伺服器才會跟著關；處理中的工作會被中斷，先問一下
+        if recording["on"] and not window.create_confirmation_dialog(
+                "正在錄音",
+                "正在錄音中，關閉視窗的話這段錄音會不見（還沒有存檔）。\n\n建議先按「停止並轉逐字稿」。確定要關閉嗎？"):
+            return False
         if own_server is None:
             return True
         n = busy_jobs()
@@ -80,6 +84,38 @@ def main() -> None:
             return False
         return True
 
+    recording = {"on": False}
+
+    def set_recording(on):  # 網頁在開始／停止錄音時呼叫（pywebview.api.set_recording）
+        recording["on"] = bool(on)
+
+    window.expose(set_recording)
+
+    def allow_microphone():
+        # 網頁內建的 WebView2 每次開啟都會跳出麥克風權限詢問；這是自己的本機網頁，直接允許麥克風
+        try:
+            import System
+            from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
+
+            def on_permission(_, args):
+                if args.PermissionKind == CoreWebView2PermissionKind.Microphone and args.Uri.startswith(URL):
+                    args.State = CoreWebView2PermissionState.Allow
+
+            def hook():
+                window.native.webview.CoreWebView2.PermissionRequested += on_permission
+
+            window.native.Invoke(System.Action(hook))  # WebView2 只能在視窗的執行緒操作
+        except Exception as e:  # noqa: BLE001 —— 失敗的話只是會跳出詢問視窗
+            print(f"無法自動允許麥克風：{e}")
+
+    hooked = []
+
+    def on_loaded():
+        if not hooked:  # 每次重新整理都會觸發 loaded，只要掛一次
+            hooked.append(True)
+            allow_microphone()
+
+    window.events.loaded += on_loaded
     window.events.closing += on_closing
     webview.start()
 

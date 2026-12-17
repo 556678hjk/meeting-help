@@ -215,3 +215,29 @@ dialog.wide { max-width: 860px; }
 .segments .placeholder button { font-size: 15px; padding: 9px 22px; margin-top: 14px; }
 .ai-actions { flex-basis: 100%; margin-top: 2px; }
 .ai-actions #unpolishBtn { margin-left: auto; }
+
+/* 一鍵錄音 */
+.rec-btn { width: 100%; padding: 12px; font-size: 16px; font-weight: 600; border-radius: 8px;
+  background: #d93025; color: #fff; border-color: #d93025; }
+.rec-btn:hover { background: #c5221f; }
+.rec-panel { border: 2px solid #d93025; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rec-status { display: flex; align-items: center; gap: 10px; }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #d93025; animation: rec-blink 1s infinite; flex: none; }
+.rec-panel.paused .rec-dot { animation: none; background: #9aa0a6; }
+.rec-panel.paused { border-color: #9aa0a6; }
+@keyframes rec-blink { 50% { opacity: .2; } }
+.rec-time { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter { flex: 1; height: 8px; background: #e8eaed; border-radius: 4px; overflow: hidden; }
+.meter div { height: 100%; width: 0; background: #188038; transition: width .08s linear; }
+.rec-actions { display: flex; gap: 6px; align-items: center; }
+.rec-actions .primary { flex: 1; }
+.link-btn { border: none; background: none; color: #5f6368; text-decoration: underline; padding: 6px 4px; }
+.link-btn:hover { background: none; color: #d93025; }
+.or { display: flex; align-items: center; gap: 8px; color: #5f6368; font-size: 12px; margin: 10px 0 6px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.rec-dir { margin-top: 8px; }
+.rec-dir .path { word-break: break-all; }
+.rec-dir .row { margin-top: 4px; gap: 6px; }
+.rec-dir button { font-size: 12px; padding: 2px 10px; }
+.ok { color: #188038; margin-top: 6px; word-break: break-all; }
+.pick-btn { width: 100%; margin-top: 6px; }

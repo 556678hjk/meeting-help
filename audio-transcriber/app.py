@@ -6,6 +6,7 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -28,6 +29,7 @@ CONFIG = BASE / "config.json"
 DATA.mkdir(parents=True, exist_ok=True)
 
 MODELS = {"large-v3", "large-v3-turbo", "medium", "small"}
+DEFAULT_RECORD_DIR = Path.home() / "Documents" / "會議錄音"
 
 jobs: dict[str, dict] = {}
 work_q: "queue.Queue[str]" = queue.Queue()
@@ -145,6 +147,7 @@ def load_config() -> dict:
     cfg["openai_key"] = env.get("OPENAI_API_KEY") or None
     cfg["openai_model"] = env.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
     cfg["openai_base_url"] = env.get("OPENAI_BASE_URL") or polisher.DEFAULT_BASE_URL
+    cfg["record_dir"] = cfg.get("record_dir") or str(DEFAULT_RECORD_DIR)
     return cfg
 
 
@@ -237,7 +240,8 @@ def info():
     return {**transcriber.device_info(), "hf_token": bool(cfg.get("hf_token")),
             "offline": cfg["offline"], "cached": transcriber.cached_models(models),
             "openai_key": bool(cfg.get("openai_key")), "openai_model": cfg["openai_model"],
-            "models": transcriber.model_groups(models), "cache_dirs": {k: str(v) for k, v in transcriber.cache_dirs().items()}}
+            "models": transcriber.model_groups(models), "cache_dirs": {k: str(v) for k, v in transcriber.cache_dirs().items()},
+            "record_dir": cfg["record_dir"]}
 
 
 @app.get("/api/download-plan")
@@ -250,10 +254,13 @@ def download_plan(model: str, diarize: bool = False):
 
 @app.post("/api/open-folder")
 def open_folder(body: dict):
-    """在檔案總管打開模型資料夾（只接受模型清單裡的位置）。"""
+    """在檔案總管打開模型資料夾或錄音資料夾（只接受這些位置）。"""
     path = str(body.get("path", ""))
     allowed = {m["path"] for m in transcriber.model_groups(transcriber.model_inventory())}
     allowed |= {str(v) for v in transcriber.cache_dirs().values()}
+    allowed.add(load_config()["record_dir"])
+    if path == load_config()["record_dir"]:
+        Path(path).mkdir(parents=True, exist_ok=True)
     if path not in allowed or not Path(path).is_dir():
         raise HTTPException(400, "找不到這個資料夾")
     if os.name != "nt":
@@ -277,7 +284,57 @@ def settings(body: dict):
         cfg = read_config_file()
         cfg["offline"] = bool(body["offline"])
         save_config(cfg)
+    if "record_dir" in body:
+        d = Path(str(body["record_dir"]).strip()).expanduser()
+        if not d.is_absolute():
+            raise HTTPException(400, "請輸入完整的資料夾路徑，例如 D:\\會議錄音")
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise HTTPException(400, f"無法建立這個資料夾：{e}") from e
+        cfg = read_config_file()
+        cfg["record_dir"] = str(d)
+        save_config(cfg)
     return {"ok": True}
+
+
+@app.post("/api/pick-folder")
+def pick_folder():
+    """跳出 Windows 的「選擇資料夾」視窗，回傳選到的路徑（取消時是空字串）。"""
+    start = load_config()["record_dir"]
+    script = ("import sys, tkinter as tk; from tkinter import filedialog; r = tk.Tk(); r.withdraw(); "
+              "r.attributes('-topmost', True); "
+              "p = filedialog.askdirectory(parent=r, initialdir=sys.argv[1], title='選擇錄音存放的資料夾'); "
+              "sys.stdout.buffer.write((p or '').encode('utf-8'))")
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+        exe = exe.with_name("python.exe")  # pythonw 沒有 stdout，拿不到結果
+    try:
+        r = subprocess.run([str(exe), "-c", script, start], capture_output=True, check=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise HTTPException(500, f"無法打開選擇資料夾的視窗，請直接輸入路徑（{e}）") from e
+    p = r.stdout.decode("utf-8").strip()
+    return {"path": str(Path(p)) if p else ""}
+
+
+@app.post("/api/recordings")
+def save_recording(file: UploadFile = File(...)):
+    """把網頁錄好的音存到「錄音存放位置」，檔名重複時自動加 (2)、(3)…"""
+    d = Path(load_config()["record_dir"])
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(400, f"無法建立錄音資料夾 {d}：{e}") from e
+    name = Path(file.filename or "錄音.webm").name
+    name = "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name).strip(" .") or "錄音.webm"
+    target, n = d / name, 2
+    while target.exists():
+        target = d / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    with open(target, "wb") as f:
+        shutil.copyfileobj(file.file, f, length=1 << 20)
+    return {"path": str(target)}
 
 
 PROMPTS = {"polish": (polisher.POLISH_DEFAULT, polisher.POLISH_FORMAT),

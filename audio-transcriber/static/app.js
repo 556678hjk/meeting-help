@@ -5,6 +5,7 @@ const COLORS = ['#1a73e8', '#e8710a', '#188038', '#d93025', '#9334e6', '#12b5cb'
 const STATUS = { queued: '排隊中', running: '處理中', done: '完成', error: '失敗' };
 
 let selectedFile = null;
+let recordDir = '';
 let jobs = [];
 let current = null;      // { id, result }
 let pollTimer = null;
@@ -88,6 +89,8 @@ async function loadInfo() {
     o.textContent = o.textContent.replace('　✓ 已下載', '') + (cached.whisper.includes(o.value) ? '　✓ 已下載' : '');
   }
   renderModels(info.models, info.cache_dirs);
+  recordDir = info.record_dir;
+  $('recDir').textContent = recordDir;
 
   // OpenAI
   hasOpenAI = info.openai_key;
@@ -319,12 +322,14 @@ function pickFile(f) {
   $('startBtn').disabled = false;
 }
 $('fileInput').onchange = (e) => pickFile(e.target.files[0]);
+$('pickBtn').onclick = () => $('fileInput').click();
 const drop = $('drop');
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); pickFile(e.dataTransfer.files[0]); };
 
-$('startBtn').onclick = async () => {
+$('startBtn').onclick = () => startJob();
+async function startJob() {
   if (!selectedFile) return;
   if ($('optDiar').checked && !hasToken &&
       !confirm('還沒有設定 Hugging Face 權杖，這次不會分辨發言人。要繼續嗎？')) return;
@@ -364,7 +369,164 @@ $('startBtn').onclick = async () => {
   } finally {
     btn.textContent = '開始轉逐字稿';
   }
+}
+
+// ---------------------------------------------------------------- 一鍵錄音
+// 用麥克風錄音，按停止後直接用目前的選項開始轉逐字稿。
+// 錄音只存在記憶體裡，停止前關掉視窗就會不見，所以錄音中會擋住關閉。
+let rec = null; // { recorder, stream, chunks, startedAt, elapsed, resumedAt, timer, ctx, raf }
+
+function setRecording(on) {
+  // 桌面版：讓 Python 端知道正在錄音，關視窗時先確認
+  try { window.pywebview?.api?.set_recording?.(on); } catch { /* 瀏覽器版沒有 */ }
+}
+window.addEventListener('beforeunload', (e) => { if (rec) { e.preventDefault(); e.returnValue = ''; } });
+
+function recElapsed() {
+  return rec.elapsed + (rec.resumedAt ? Date.now() - rec.resumedAt : 0);
+}
+function showRecError(msg) {
+  $('recErr').textContent = msg;
+  $('recErr').hidden = !msg;
+}
+
+$('recDirOpen').onclick = () => postJSON('/api/open-folder', { path: recordDir }).catch((e) => alert(e.message));
+$('recDirPick').onclick = async () => {
+  let path;
+  try {
+    path = (await api('/api/pick-folder', { method: 'POST' })).path;
+  } catch {
+    path = prompt('請輸入錄音要存放的資料夾（完整路徑）：', recordDir);
+  }
+  if (!path || path === recordDir) return;
+  try {
+    await postJSON('/api/settings', { record_dir: path });
+    await loadInfo();
+  } catch (e) { alert(e.message); }
 };
+
+$('recBtn').onclick = async () => {
+  showRecError('');
+  $('recSaved').hidden = true;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    showRecError('這個瀏覽器不支援錄音，請改用 Chrome 或 Edge。');
+    return;
+  }
+  let stream;
+  try {
+    // 會議錄音：關掉通話用的回音消除、降噪（會把遠處講話的人削弱），保留自動音量
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 },
+    });
+  } catch (e) {
+    showRecError(e.name === 'NotAllowedError' ? '沒有麥克風權限：請在瀏覽器網址列左邊允許使用麥克風，再按一次。'
+      : e.name === 'NotFoundError' ? '找不到麥克風，請確認已經接上。'
+        : `無法開始錄音：${e.message}`);
+    return;
+  }
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+    .find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const recorder = new MediaRecorder(stream, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 64000 });
+  rec = { recorder, stream, chunks: [], startedAt: Date.now(), elapsed: 0, resumedAt: Date.now() };
+  recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  recorder.start(1000); // 每秒交一次資料，不用等到最後
+  // 麥克風被拔掉 → 自動停止，已經錄到的照常轉逐字稿
+  stream.getAudioTracks().forEach((t) => { t.onended = () => { if (rec) stopRecording(true); }; });
+
+  // 音量表
+  try {
+    rec.ctx = new AudioContext();
+    const an = rec.ctx.createAnalyser();
+    an.fftSize = 1024;
+    rec.ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    const draw = () => {
+      if (!rec) return;
+      an.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      $('recLevel').style.width = rec.resumedAt ? `${Math.min(100, (peak / 128) * 160)}%` : '0';
+      rec.raf = requestAnimationFrame(draw);
+    };
+    draw();
+  } catch { /* 沒有音量表也可以錄 */ }
+
+  const tick = () => {
+    const s = Math.floor(recElapsed() / 1000);
+    $('recTime').textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+  };
+  tick();
+  rec.timer = setInterval(tick, 500);
+  $('recBtn').hidden = true;
+  $('recPanel').hidden = false;
+  $('recPanel').classList.remove('paused');
+  $('recPause').textContent = '⏸ 暫停';
+  setRecording(true);
+};
+
+$('recPause').onclick = () => {
+  if (!rec) return;
+  if (rec.recorder.state === 'recording') {
+    rec.recorder.pause();
+    rec.elapsed = recElapsed();
+    rec.resumedAt = null;
+    $('recPause').textContent = '▶ 繼續';
+    $('recPanel').classList.add('paused');
+  } else if (rec.recorder.state === 'paused') {
+    rec.recorder.resume();
+    rec.resumedAt = Date.now();
+    $('recPause').textContent = '⏸ 暫停';
+    $('recPanel').classList.remove('paused');
+  }
+};
+
+$('recStop').onclick = () => stopRecording(true);
+$('recCancel').onclick = () => {
+  if (rec && confirm('確定要放棄這段錄音嗎？錄到的內容會刪掉，不會轉逐字稿。')) stopRecording(false);
+};
+
+async function stopRecording(keep) {
+  if (!rec) return;
+  const r = rec;
+  rec = null;
+  clearInterval(r.timer);
+  cancelAnimationFrame(r.raf);
+  const stopped = new Promise((res) => { r.recorder.onstop = res; });
+  if (r.recorder.state !== 'inactive') r.recorder.stop();
+  else r.recorder.onstop();
+  await stopped;
+  r.stream.getTracks().forEach((t) => t.stop());
+  r.ctx?.close().catch(() => {});
+  $('recPanel').hidden = true;
+  $('recBtn').hidden = false;
+  setRecording(false);
+  if (!keep) return;
+
+  const type = r.recorder.mimeType || 'audio/webm';
+  const blob = new Blob(r.chunks, { type });
+  if (!blob.size) {
+    showRecError('沒有錄到聲音，請確認麥克風是否正常。');
+    return;
+  }
+  const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+  const d = new Date(r.startedAt);
+  const name = `錄音 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}.${ext}`;
+  // lastModified 設成開始錄音的時間 → 重點整理的「會議時間」會是開會的時間
+  const file = new File([blob], name, { type, lastModified: r.startedAt });
+  pickFile(file);
+  // 先存一份到「錄音存放位置」，之後轉逐字稿取消或失敗也不會不見
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const saved = await api('/api/recordings', { method: 'POST', body: fd });
+    $('recSaved').textContent = `✓ 錄音已存到 ${saved.path}`;
+    $('recSaved').hidden = false;
+  } catch (e) {
+    showRecError(`錄音沒有存到資料夾（${e.message}），但還是會轉逐字稿。`);
+  }
+  // 直接開始轉逐字稿；如果使用者在確認視窗按取消或上傳失敗，錄音會留在上面，可以再按「開始轉逐字稿」
+  await startJob();
+}
 
 // 需要的模型還沒下載 → 列出要下載什麼、多大、存到哪裡，讓使用者確認
 async function confirmDownload() {
