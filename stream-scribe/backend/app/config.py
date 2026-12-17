@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]  # StreamScribe/
+ROOT = Path(__file__).resolve().parents[2]  # stream-scribe/
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
@@ -36,7 +36,7 @@ SIBLING_ENV = ROOT.parent / "audio-transcriber" / ".env"
 
 def _openai_key() -> tuple[str, str]:
     if os.environ.get("OPENAI_API_KEY"):
-        return os.environ["OPENAI_API_KEY"].strip(), "StreamScribe/.env"
+        return os.environ["OPENAI_API_KEY"].strip(), "stream-scribe/.env"
     key = _read_env_file(SIBLING_ENV).get("OPENAI_API_KEY", "")
     return (key, "audio-transcriber/.env") if key else ("", "")
 

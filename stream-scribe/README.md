@@ -9,7 +9,7 @@
 1. 先安裝 [Python 3.10 以上](https://www.python.org/downloads/)（勾選 Add to PATH）和 [Node.js 18 以上](https://nodejs.org/)
 2. **OpenAI 金鑰**：如果同一個資料夾的 audio-transcriber 已經設定過 OpenAI 金鑰，會直接共用，不用再設定。否則複製 `.env.example` 成 `.env`，填入 `OPENAI_API_KEY=sk-...`
 3. （只有 NVIDIA 顯示卡、想用本機模型）雙擊 **`install_local.bat`**
-4. 雙擊 `.\StreamScribe\start.bat` （在 meeting-help 底下直接執行會找不到檔案）
+4. 雙擊 `.\stream-scribe\start.bat` （在 meeting-help 底下直接執行會找不到檔案）
    - 第一次會自動安裝套件、建置前端（幾分鐘）
    - 完成後瀏覽器會打開 http://127.0.0.1:8770
    - 黑色視窗要保持開著，關掉就會停止
@@ -148,7 +148,7 @@
 
 ```bash
 # 後端
-cd StreamScribe/backend
+cd stream-scribe/backend
 python -m venv .venv
 # Windows：.venv\Scripts\activate　　macOS/Linux：source .venv/bin/activate
 pip install -r requirements.txt
@@ -169,18 +169,18 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8770
 
 ```bash
 # 終端機 1：後端
-cd StreamScribe/backend
+cd stream-scribe/backend
 .venv/Scripts/python -m uvicorn app.main:app --port 8770 --reload   # macOS/Linux 用 .venv/bin/python
 
 # 終端機 2：前端（Vite，API 和 WebSocket 會自動轉給 8770）
-cd StreamScribe/frontend
+cd stream-scribe/frontend
 npm run dev
 # 打開 http://127.0.0.1:5173
 ```
 
 ## 環境變數
 
-複製 `.env.example` 成 `.env`（放在 `StreamScribe/` 或 `StreamScribe/backend/`）。**API key 只放在後端的 `.env`，不要加入 Git，也不會傳到瀏覽器。**
+複製 `.env.example` 成 `.env`（放在 `stream-scribe/` 或 `stream-scribe/backend/`）。**API key 只放在後端的 `.env`，不要加入 Git，也不會傳到瀏覽器。**
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
@@ -223,7 +223,7 @@ npm run dev
 ## 測試
 
 ```bash
-cd StreamScribe/backend
+cd stream-scribe/backend
 .venv/Scripts/python -m pytest -q        # 58 項（不連網、不花錢）
 
 cd ../frontend
