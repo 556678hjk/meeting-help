@@ -1,0 +1,7 @@
+# 本機 Faster-Whisper（只在有 NVIDIA 顯示卡的電腦安裝）：執行 install_local.bat
+# CUDA 執行檔（cuBLAS、cuDNN 9）用 pip 安裝，不需要另外裝 CUDA Toolkit；約 1.5 GB
+-r requirements.txt
+faster-whisper==1.1.1
+requests  # faster-whisper 1.1.1 需要，新版 huggingface_hub 不再自動安裝
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

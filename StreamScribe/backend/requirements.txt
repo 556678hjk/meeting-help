@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29     # 也提供連到 OpenAI 用的 websockets
+pydantic>=2.5
+opencc-python-reimplemented>=0.1.7
+webrtcvad-wheels>=2.0.14    # 語音區段切分（VAD）
+
+# 測試
+pytest>=8
+httpx>=0.27
+
+# 本機 Faster-Whisper（只有 NVIDIA 顯示卡需要）另外安裝：requirements-local.txt / install_local.bat

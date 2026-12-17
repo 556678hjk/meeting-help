@@ -1,0 +1,23 @@
+# 金鑰
+.env
+backend/.env
+
+# 逐字稿與錄音（不加入 Git）
+data/transcripts/*
+!data/transcripts/.gitkeep
+*.wav
+*.webm
+*.pcm
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# 範例設定要加入 Git（上層 .gitignore 的 .env.* 會擋到）
+!.env.example
