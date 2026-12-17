@@ -368,14 +368,14 @@ def save_prompt(body: dict):
 
 
 def check_hf(token: str) -> dict:
-    """權杖有效嗎？兩個 pyannote 模型的使用條款都同意了嗎？"""
+    """權杖有效嗎？pyannote 模型的使用條款同意了嗎？"""
     h = {"Authorization": f"Bearer {token}"}
     r = requests.get("https://huggingface.co/api/whoami-v2", headers=h, timeout=10)
     if r.status_code == 401:
         return {"ok": False, "reason": "invalid"}
     r.raise_for_status()
     need = []
-    for repo in ("pyannote/speaker-diarization-3.1", "pyannote/segmentation-3.0"):
+    for repo in transcriber.DIARIZATION_REPOS:
         f = requests.head(f"https://huggingface.co/{repo}/resolve/main/config.yaml", headers=h,
                           timeout=10, allow_redirects=False)
         if f.status_code in (401, 403):

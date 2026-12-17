@@ -3,7 +3,7 @@
 上傳錄音檔，產出「**時間 + 發言人 + 逐字稿**」。全部在自己的電腦上執行，錄音不會上傳到網路。
 
 - 語音辨識：[faster-whisper](https://github.com/SYSTRAN/faster-whisper)（Whisper large-v3），使用顯示卡加速
-- 分辨發言人：[pyannote](https://huggingface.co/pyannote/speaker-diarization-3.1)
+- 分辨發言人：[pyannote community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
 - 網頁介面：在瀏覽器操作，可以邊聽錄音邊修改逐字稿
 - AI 潤稿（選用）：用 OpenAI 的語言模型修正錯字、刪除語助詞、修正斷句
 
@@ -50,10 +50,9 @@
 **第 1 步：註冊並同意條款**
 
 1. 到 https://huggingface.co/join 註冊帳號
-2. 登入後，打開下面**兩個**頁面，各自填寫表單（公司／學校、用途），按同意：
-   - https://huggingface.co/pyannote/speaker-diarization-3.1
-   - https://huggingface.co/pyannote/segmentation-3.0
-   - ⚠ 兩個都要同意。只同意一個的話，處理時會出現「無法下載發言人辨識模型」
+2. 登入後，打開 https://huggingface.co/pyannote/speaker-diarization-community-1 ，填寫表單（公司／學校、用途），按同意
+   - 沒同意的話，處理時會出現「無法下載發言人辨識模型」
+   - 以前用 3.1 版時同意過的兩個頁面不算，community-1 要另外同意
 
 **第 2 步：建立權杖**
 
@@ -186,7 +185,8 @@ Intel 內顯不能用來加速，會用 CPU 處理，**大約要錄音長度的 
 - 權杖和金鑰存在 `.env`，「強制離線」的網頁設定存在 `config.json`，請不要分享這兩個檔案
 - 下載的模型：
   - 語音辨識（Whisper）：`%USERPROFILE%\.cache\huggingface\hub`
-  - 發言人辨識（pyannote）：`%USERPROFILE%\.cache\torch\pyannote`
+  - 發言人辨識（pyannote community-1，約 34 MB）：和 Whisper 同一個資料夾
+  - 舊版 pyannote 3.1 下載的模型在 `%USERPROFILE%\.cache\torch\pyannote`，已經用不到，可以刪掉
   - 每個模型的實際位置、大小、下載時間會記錄在 `data/models.json`，網頁的「本機模型」也看得到
   - 不需要的模型可以直接刪掉該資料夾，下次用到時會再下載
 

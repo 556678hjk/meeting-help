@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import traceback
+import warnings
 import wave
 from contextlib import contextmanager
 from fnmatch import fnmatch
@@ -20,6 +21,10 @@ from typing import Callable
 # 不要自動帶上電腦裡存的 Hugging Face 權杖（過期的權杖會讓公開模型也下載失敗）；
 # 發言人辨識需要的權杖由網頁設定、明確傳入
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+
+# pyannote 4 用 torchcodec 讀音檔，需要 ffmpeg 的 DLL；這裡一律先把聲音讀進記憶體再交給它，
+# 用不到 torchcodec，所以不顯示「torchcodec is not installed correctly」的警告
+warnings.filterwarnings("ignore", message=r"\s*torchcodec is not installed correctly")
 
 import numpy as np
 import torch
@@ -81,8 +86,8 @@ def load_wav(path: Path) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- 離線模式
-DIARIZATION_REPOS = ("pyannote/speaker-diarization-3.1", "pyannote/segmentation-3.0",
-                     "pyannote/wespeaker-voxceleb-resnet34-LM")
+DIARIZATION_REPO = "pyannote/speaker-diarization-community-1"
+DIARIZATION_REPOS = (DIARIZATION_REPO,)
 
 
 def _offline_session() -> requests.Session:
@@ -133,32 +138,29 @@ WHISPER_NAMES = ("large-v3", "large-v3-turbo", "medium", "small")
 # 預估下載容量（位元組），用在下載前的確認視窗
 WHISPER_SIZES = {"large-v3": 3_090_000_000, "large-v3-turbo": 1_620_000_000,
                  "medium": 1_530_000_000, "small": 484_000_000}
-DIARIZATION_SIZE = 33_000_000
-# 發言人辨識由一個設定檔 + 兩個模型組成，缺一不可
-DIARIZATION_LABELS = {
-    "pyannote/speaker-diarization-3.1": "設定檔",
-    "pyannote/segmentation-3.0": "segmentation-3.0（找出誰在什麼時候說話）",
-    "pyannote/wespeaker-voxceleb-resnet34-LM": "wespeaker（聲紋，判斷是不是同一個人）",
-}
+DIARIZATION_SIZE = 34_000_000
+# community-1 是一個 repo，裡面放了設定檔和全部子模型
+DIARIZATION_LABELS = {DIARIZATION_REPO: "發言人辨識 community-1"}
 # 每個模型一定要有的檔案。少了其中一個，模型有時還是能「載入成功」，但結果是錯的：
 # 例如 large-v3 少了 preprocessor_config.json，會改用預設的 80 個特徵（它需要 128 個），辨識時才失敗。
 WHISPER_REQUIRED = ("config.json", "model.bin", "tokenizer.json", "vocabulary.*")
 WHISPER_128_MELS = ("large-v3", "large-v3-turbo")  # 只有這兩個有 preprocessor_config.json
 DIARIZATION_REQUIRED = {
-    "pyannote/speaker-diarization-3.1": ("config.yaml",),
-    "pyannote/segmentation-3.0": ("pytorch_model.bin",),
-    "pyannote/wespeaker-voxceleb-resnet34-LM": ("pytorch_model.bin",),
+    DIARIZATION_REPO: ("config.yaml",
+                       "segmentation/pytorch_model.bin",  # 找出誰在什麼時候說話
+                       "embedding/pytorch_model.bin",     # 聲紋，判斷是不是同一個人
+                       "plda/plda.npz", "plda/xvec_transform.npz"),  # 把聲紋分群
 }
 MODEL_RECORD = Path(__file__).resolve().parent / "data" / "models.json"
 _record_lock = threading.Lock()
 
 
 def cache_dirs() -> dict[str, Path]:
-    """模型下載到哪裡：Whisper 用 Hugging Face 的資料夾，pyannote 用自己的資料夾。"""
+    """模型下載到哪裡：pyannote 4 起和 Whisper 一樣用 Hugging Face 的資料夾。"""
     from huggingface_hub.constants import HF_HUB_CACHE
-    from pyannote.audio.core.model import CACHE_DIR as PYANNOTE_CACHE
 
-    return {"whisper": Path(HF_HUB_CACHE).resolve(), "diarization": Path(PYANNOTE_CACHE).resolve()}
+    hub = Path(HF_HUB_CACHE).resolve()
+    return {"whisper": hub, "diarization": hub}
 
 
 def _label(repo_id: str) -> tuple[str, str] | None:
@@ -183,7 +185,8 @@ def _repo_complete(repo) -> bool:
     need = _required_files(repo.repo_id)
     revisions = [r for r in repo.revisions if "main" in r.refs] or list(repo.revisions)
     for rev in revisions:
-        names = {f.file_name for f in rev.files}
+        # 用相對路徑比對：community-1 的子模型都叫 pytorch_model.bin，只是放在不同資料夾
+        names = {Path(f.file_path).relative_to(rev.snapshot_path).as_posix() for f in rev.files}
         if all(any(fnmatch(n, pattern) for n in names) for pattern in need):
             return True
     return False
@@ -249,17 +252,12 @@ def model_groups(inventory: list[dict]) -> list[dict]:
                 out.append({"name": f"語音辨識模型（{name}）", "detail": m["repo"], "size": m["size"],
                             "path": m["path"], "downloaded": m["downloaded"], "complete": m["complete"]})
                 break
-    # pyannote 實際讀的是它自己的資料夾；其他地方的舊副本不列出
-    diar_dir = str(cache_dirs()["diarization"])
-    parts = [m for m in inventory if m["kind"] == "diarization" and m["path"].startswith(diar_dir)]
-    if parts:
-        have = {m["repo"] for m in parts}
-        models = [DIARIZATION_LABELS[r] for r in DIARIZATION_REPOS[1:] if r in have]
-        out.append({"name": "發言人辨識模型（pyannote 3.1）",
-                    "detail": "包含 " + "、".join(models) if models else "只有設定檔",
-                    "size": sum(m["size"] for m in parts), "path": diar_dir,
-                    "downloaded": max(m["downloaded"] for m in parts),
-                    "complete": all(r in have for r in DIARIZATION_REPOS) and all(m["complete"] for m in parts)})
+    for m in inventory:
+        if m["repo"] == DIARIZATION_REPO:
+            out.append({"name": "發言人辨識模型（pyannote community-1）",
+                        "detail": "包含 segmentation（誰在什麼時候說話）、聲紋、分群模型", "size": m["size"],
+                        "path": m["path"], "downloaded": m["downloaded"], "complete": m["complete"]})
+            break
     return out
 
 
@@ -282,7 +280,7 @@ def download_plan(model: str, diarize: bool) -> dict:
         items.append({"name": f"語音辨識模型 {model}", "repo": WHISPER_REPOS[model],
                       "size": WHISPER_SIZES[model], "path": str(dirs["whisper"])})
     if diarize and not have["diarization"]:
-        items.append({"name": "發言人辨識模型（pyannote）", "repo": DIARIZATION_REPOS[0],
+        items.append({"name": "發言人辨識模型（pyannote community-1）", "repo": DIARIZATION_REPO,
                       "size": DIARIZATION_SIZE, "path": str(dirs["diarization"])})
     for it in items:
         p = Path(it["path"])
@@ -334,11 +332,10 @@ def _load_pipeline(token: str):
     from pyannote.audio import Pipeline
 
     msg = ("無法下載發言人辨識模型。請確認 Hugging Face 權杖正確，並已登入後在 "
-           "https://huggingface.co/pyannote/speaker-diarization-3.1 和 "
-           "https://huggingface.co/pyannote/segmentation-3.0 兩個頁面都同意使用條款。")
+           f"https://huggingface.co/{DIARIZATION_REPO} 同意使用條款。")
     try:
-        pipe = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=token)
-    except AttributeError as e:  # 子模型下載失敗時 pyannote 會丟出這個
+        pipe = Pipeline.from_pretrained(DIARIZATION_REPO, token=token)
+    except (AttributeError, OSError) as e:  # 沒同意條款、權杖錯誤或下載失敗
         raise RuntimeError(msg) from e
     if pipe is None:
         raise RuntimeError(msg)
@@ -384,7 +381,9 @@ def diarize(audio: np.ndarray, token: str, num_speakers: int | None,
     kwargs = {"num_speakers": num_speakers} if num_speakers else {}
     waveform = torch.from_numpy(audio).unsqueeze(0)
     result = pipe({"waveform": waveform, "sample_rate": SAMPLE_RATE}, hook=hook, **kwargs)
-    return [(t.start, t.end, spk) for t, _, spk in result.itertracks(yield_label=True)]
+    # exclusive：同一時間只標一個人，給逐字稿對齊字詞用（官方建議和語音辨識結果合併時用這個）
+    annotation = result.exclusive_speaker_diarization
+    return [(t.start, t.end, spk) for t, _, spk in annotation.itertracks(yield_label=True)]
 
 
 def assign_speakers(words, turns) -> list[str | None]:
