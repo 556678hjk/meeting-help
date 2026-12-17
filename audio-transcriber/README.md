@@ -40,7 +40,7 @@
 - 如果 `start.bat` 已經開著，exe 只會打開視窗連過去，關掉視窗不會停掉 `start.bat` 的處理
 - exe 只負責啟動，用的是這個資料夾的 `.venv`，所以**要放在 audio-transcriber 資料夾裡**。想放桌面的話：右鍵 →「建立捷徑」，把捷徑拖到桌面
 - 第一次要先執行過 `setup.bat`
-- exe 沒有放進 git。要重新產生時，執行 **`build_exe.bat`**（約 1 分鐘）。修改程式不需要重新打包
+- exe 已經放在 git 裡（clone 下來就有）。要重新產生時，執行 **`build_exe.bat`**（約 1 分鐘）。修改程式不需要重新打包
 - 打不開時，原因會記錄在 `data/desktop.log`
 
 ## 設定發言人辨識（Hugging Face 權杖）
