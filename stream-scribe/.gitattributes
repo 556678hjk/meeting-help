@@ -1,0 +1,2 @@
+# Windows 的 cmd 需要 CRLF 換行，否則 goto 標籤可能找不到
+*.bat text eol=crlf

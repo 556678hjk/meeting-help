@@ -11,12 +11,18 @@ if not exist "backend\.venv\Scripts\python.exe" (
   backend\.venv\Scripts\python -m pip install -q -r backend\requirements.txt || goto :fail
 )
 
-rem ---- 前端：沒有 build 過就 build（改了前端程式後，刪掉 frontend\dist 再執行一次）
-if not exist "frontend\dist\index.html" (
-  echo [2/3] 安裝並建置前端（只有第一次）...
+rem ---- 前端：沒建置過、或前端程式有更新（包括 git pull 拉下來的）就自動重新建置
+rem      結束代碼 0 = 最新、1 = 要建置、2 = 要先安裝套件再建置
+backend\.venv\Scripts\python scripts\frontend_stale.py
+set FE=%ERRORLEVEL%
+if %FE% GEQ 1 (
   where npm >nul 2>nul || goto :nonode
   pushd frontend
-  call npm install --no-fund --no-audit || (popd & goto :fail)
+  if %FE% GEQ 2 (
+    echo [2/3] 安裝前端套件...
+    call npm install --no-fund --no-audit || (popd & goto :fail)
+  )
+  echo [2/3] 建置前端...
   call npm run build || (popd & goto :fail)
   popd
 )
