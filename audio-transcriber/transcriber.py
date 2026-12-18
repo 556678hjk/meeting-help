@@ -71,8 +71,21 @@ def device_info() -> dict:
 
 
 # ---------------------------------------------------------------- 音訊
+def ffmpeg_exe() -> str:
+    """ffmpeg 的位置：優先用 pip 安裝的 imageio-ffmpeg（setup.bat 會裝，不用另外安裝 ffmpeg），
+    沒有的話才找電腦裡安裝的 ffmpeg。"""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001 — 還沒重新執行 setup.bat：改用系統的 ffmpeg
+        exe = shutil.which("ffmpeg")
+        if exe:
+            return exe
+    raise RuntimeError("找不到 ffmpeg（轉換錄音格式需要它）。請重新執行 setup.bat，會自動安裝。")
+
+
 def to_wav(src: Path, dst: Path) -> None:
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+    cmd = [ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error",
            "-i", str(src), "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "wav", str(dst)]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:

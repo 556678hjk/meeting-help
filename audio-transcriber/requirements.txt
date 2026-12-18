@@ -10,4 +10,6 @@ fastapi
 uvicorn
 python-multipart
 opencc-python-reimplemented
+# 轉換錄音格式用的 ffmpeg（內附執行檔，不用另外安裝 ffmpeg）
+imageio-ffmpeg
 pywebview

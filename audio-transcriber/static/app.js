@@ -934,9 +934,56 @@ function renderSpeakers() {
       if (current.summary) renderSummary();
       document.querySelectorAll(`option[value="${sid}"]`).forEach((o) => { o.textContent = v; });
     };
-    box.append(el('label', { className: 'spk' }, dot, input, el('span', { className: 'n', textContent: `${count} 段` })));
+    const chip = el('label', { className: 'spk' }, dot, input, el('span', { className: 'n', textContent: `${count} 段` }));
+    if (!speakerUsed(sid) && speakerIds().length > 1) { // 沒有任何段落的發言人可以刪掉（例如多加了一個）
+      const del = el('button', { className: 'spk-del', textContent: '×', title: '刪除這位發言人' });
+      del.onclick = (e) => { e.preventDefault(); removeSpeaker(sid); };
+      chip.append(del);
+    }
+    box.append(chip);
   }
+  const add = el('button', { className: 'spk-add', textContent: '＋ 新增發言人',
+    title: '自動分辨把兩個人當成同一人、或漏掉某個人時，新增後在每一段左邊的選單改成他' });
+  add.onclick = addSpeaker;
+  box.append(add);
   renderMeta();
+}
+
+// 兩個版本（原始 / AI 潤稿）共用同一組發言人
+function speakerDocs() {
+  return [['original', current.result], ['polished', current.polished]].filter(([, d]) => d && d.speakers);
+}
+function speakerUsed(sid) {
+  return speakerDocs().some(([, d]) => d.segments.some((s) => s.speaker === sid));
+}
+
+function addSpeaker() {
+  const ids = speakerIds();
+  let n = ids.length + 1;
+  while (ids.includes(`S${n}`)) n++;
+  const sid = `S${n}`;
+  for (const [ver, d] of speakerDocs()) {
+    if (!d.diarized) { // 原本沒分辨發言人：唯一的「講者」改成「講者 1」，之後開始分人
+      for (const k of Object.keys(d.speakers)) if (d.speakers[k] === '講者') d.speakers[k] = '講者 1';
+      d.diarized = true;
+    }
+    d.speakers[sid] = `講者 ${n}`;
+    scheduleSave(ver);
+  }
+  renderSpeakers();
+  renderSegments();
+  if (current.summary) renderSummary();
+  const inputs = $('speakerList').querySelectorAll('.spk input'); // 直接讓使用者輸入名字
+  const last = inputs[inputs.length - 1];
+  if (last) { last.focus(); last.select(); }
+}
+
+function removeSpeaker(sid) {
+  if (speakerUsed(sid)) return;
+  for (const [ver, d] of speakerDocs()) { delete d.speakers[sid]; scheduleSave(ver); }
+  renderSpeakers();
+  renderSegments();
+  if (current.summary) renderSummary();
 }
 
 function renderSegments() {

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import requests
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 import polisher
@@ -45,6 +46,15 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="會議錄音逐字稿", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_stale_page(request, call_next):
+    """網頁檔（html/js/css）每次都向伺服器確認有沒有新版，更新程式後不會還看到舊畫面。"""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 # ---------------------------------------------------------------- 設定 / 工作資料
@@ -568,10 +578,11 @@ def summarizing(job: dict) -> bool:
 def meeting_time(job: dict) -> dict:
     """會議時間：錄音檔內記錄的建立時間 → 檔案的修改時間 → 上傳時間。"""
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=creation_time",
-                            "-of", "json", str(job_dir(job["id"]) / job["audio"])],
-                           capture_output=True, text=True, encoding="utf-8", timeout=20)
-        ct = json.loads(r.stdout or "{}").get("format", {}).get("tags", {}).get("creation_time")
+        # 用 ffmpeg 讀檔頭（imageio-ffmpeg 只附 ffmpeg，沒有 ffprobe）：資訊印在 stderr，找 creation_time
+        r = subprocess.run([transcriber.ffmpeg_exe(), "-hide_banner", "-i", str(job_dir(job["id"]) / job["audio"])],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        m = re.search(r"^\s*creation_time\s*:\s*(\S+)", r.stderr, re.M)
+        ct = m.group(1) if m else None
         if ct:
             ts = datetime.fromisoformat(ct.replace("Z", "+00:00")).timestamp()
             if ts > 946684800:  # 2000 年以前的值多半是沒設定
@@ -655,6 +666,19 @@ def delete_polished(jid: str):
     job.pop("polish", None)
     save_meta(job)
     return {"ok": True}
+
+
+@app.get("/", response_class=HTMLResponse)
+@app.get("/index.html", response_class=HTMLResponse)
+def index_page():
+    """首頁：app.js、style.css 後面加上檔案修改時間當版本號。
+    檔案一改，網址就跟著變，瀏覽器一定會拿新版，不會沿用快取裡的舊檔。"""
+    static = BASE / "static"
+    html = (static / "index.html").read_text("utf-8")
+    for name in ("app.js", "style.css"):
+        v = int((static / name).stat().st_mtime)
+        html = html.replace(f'"{name}"', f'"{name}?v={v}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")

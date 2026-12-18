@@ -73,6 +73,18 @@ main { background: var(--card); border: 1px solid var(--line); border-radius: 10
 .spk input { border: none; width: 9em; padding: 2px 4px; background: transparent; }
 .spk input:focus { outline: 2px solid var(--primary-soft); }
 .spk .n { font-size: 12px; color: var(--muted); padding-right: 6px; }
+.spk .spk-del { border: none; background: none; padding: 0 6px 0 0; color: var(--muted); font-size: 15px; line-height: 1; }
+.spk .spk-del:hover { color: var(--danger); background: none; }
+/* ⓘ 說明：滑鼠移上去（或用 Tab 選到）才顯示 */
+.hint { position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-left: 4px; border-radius: 50%; border: 1.5px solid currentColor;
+  font: italic 700 11px/1 Georgia, "Times New Roman", serif; cursor: help; vertical-align: 1px; }
+.hint::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 20;
+  width: max-content; max-width: 320px; padding: 6px 10px; border-radius: 6px; background: #333; color: #fff;
+  font: normal 400 12px/1.5 "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; white-space: normal;
+  opacity: 0; visibility: hidden; transition: opacity .12s; pointer-events: none; }
+.hint:hover::after, .hint:focus::after { opacity: 1; visibility: visible; }
+.spk-add { border-radius: 16px; padding: 3px 12px; font-size: 13px; border-style: dashed; color: var(--primary); }
 
 .segments { padding: 6px 12px 40px; }
 .seg { display: grid; grid-template-columns: 78px 130px 1fr; gap: 10px; padding: 8px; border-radius: 8px;
