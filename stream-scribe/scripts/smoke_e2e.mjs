@@ -3,7 +3,7 @@
 //
 // 用法：
 //   node scripts/smoke_e2e.mjs [--base http://127.0.0.1:8770] [--provider mock|openai|local] [--language auto|zh|en]
-//                              [--wav a.wav --wav b.wav ...]
+//                              [--wav a.wav --wav b.wav ...] [--translate]
 // 沒有 --wav 時送合成的嗶聲（只適合 mock）。--wav 必須是 PCM16 mono，取樣率要等於該服務需要的
 // （OpenAI 24000、本機 16000）；多個檔案之間會插入 1.5 秒靜音。
 import fs from 'node:fs';
@@ -11,6 +11,7 @@ import fs from 'node:fs';
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : def; };
 const wavs = args.flatMap((a, i) => (a === '--wav' ? [args[i + 1]] : []));
+const translate = args.includes('--translate');
 const base = opt('base', 'http://127.0.0.1:8770');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,7 +63,7 @@ const pcm = concat(parts);
 
 const session = await (await fetch(`${base}/api/sessions`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ title: '冒煙測試', language: opt('language', 'auto'), provider: providerId }),
+  body: JSON.stringify({ title: '冒煙測試', language: opt('language', 'auto'), provider: providerId, translate }),
 })).json();
 if (!session.session_id) { console.error(session); process.exit(1); }
 
@@ -77,9 +78,13 @@ const done = new Promise((resolve, reject) => {
     ev.at = now();
     events.push(ev);
     if (ev.type === 'final') console.log(`${ev.at.toFixed(2)}s final [${ev.start_time}–${ev.end_time}] ${ev.language} ${ev.text}`);
+    if (ev.type === 'translation') {
+      const f = events.find((e) => e.type === 'final' && e.segment_id === ev.segment_id);
+      console.log(`${ev.at.toFixed(2)}s translation (+${f ? (ev.at - f.at).toFixed(2) : '?'}s) ${ev.language} ${ev.text}`);
+    }
     if (ev.type === 'error') console.log('error', ev.code, ev.message);
     if (ev.type === 'completed') resolve(ev);
-    if (ev.type === 'error' && ev.code !== 'asr_warning') reject(new Error(ev.message));
+    if (ev.type === 'error' && !['asr_warning', 'translate_warning'].includes(ev.code)) reject(new Error(ev.message));
   };
   ws.onclose = () => reject(new Error('連線關閉，沒有收到 completed'));
 });
@@ -108,6 +113,12 @@ const lat = speech.map((s, i) => {
 });
 console.log({ partials: partials.length, finals: finals.length, saved: saved.segments.length, status: saved.status,
   complete: completed.complete });
+if (translate) {
+  const trs = events.filter((e) => e.type === 'translation');
+  const lag = trs.map((t) => t.at - (events.find((e) => e.type === 'final' && e.segment_id === t.segment_id)?.at ?? t.at));
+  console.log({ translations: trs.length, savedTranslations: saved.segments.filter((x) => x.translation).length,
+    translationLagSec: lag.map((x) => +x.toFixed(2)) });
+}
 console.table(lat);
 const ok = finals.length === saved.segments.length && saved.status === 'completed' && finals.length > 0;
 console.log(ok ? 'OK' : 'FAILED');

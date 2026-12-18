@@ -7,6 +7,7 @@ import { PROVIDER_SHORT, STATUS_TEXT, type Session } from '../services/types';
 export function SessionPage({ id }: { id: string }) {
   const [s, setS] = useState<Session | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showTr, setShowTr] = useState(true);
 
   useEffect(() => {
     api.getSession(id).then(setS).catch((e) => setError((e as Error).message));
@@ -24,6 +25,7 @@ export function SessionPage({ id }: { id: string }) {
 
   if (error) return <div className="page"><div className="alert error">{error}</div><a href="#/history">← 回歷史紀錄</a></div>;
   if (!s) return <div className="page"><p className="muted center">讀取中…</p></div>;
+  const hasTr = s.segments.some((x) => x.translation);
 
   return (
     <div className="page">
@@ -41,13 +43,16 @@ export function SessionPage({ id }: { id: string }) {
         {s.status === 'error' && <div className="alert error">發生錯誤：{s.error}</div>}
         {s.complete === false && <div className="alert warn">停止時等待最後結果逾時，最後一段文字可能不完整。</div>}
         <div className="toolbar">
-          <CopyButton text={transcriptText(s.segments)} />
+          <CopyButton text={transcriptText(s.segments, hasTr && showTr)} />
           <a className="btn" href={api.exportUrl(s.session_id, 'json')} download>下載 JSON</a>
           <a className="btn" href={api.exportUrl(s.session_id, 'txt')} download>匯出 TXT</a>
           <button className="danger-text" onClick={remove}
             disabled={s.status === 'recording' || s.status === 'paused'}>刪除</button>
+          {hasTr && (
+            <label className="check"><input type="checkbox" checked={showTr} onChange={(e) => setShowTr(e.target.checked)} /> 顯示翻譯</label>
+          )}
         </div>
-        <TranscriptView segments={s.segments} autoScroll={false} empty="這份逐字稿沒有任何文字" />
+        <TranscriptView segments={s.segments} autoScroll={false} empty="這份逐字稿沒有任何文字" showTranslation={showTr} />
       </section>
     </div>
   );

@@ -14,6 +14,7 @@ const MIC_TEXT = { unknown: '尚未要求', granted: '已允許', denied: '被�
 const CONN_TEXT = { none: '未連線', connecting: '連線中…', connected: '已連線', closed: '已關閉' } as const;
 
 const PREF_KEY = 'streamscribe.provider';
+const TRANSLATE_KEY = 'streamscribe.translate';
 
 export function RecorderPage({ info }: { info: ServerInfo | null }) {
   const r = useRecorder();
@@ -21,6 +22,7 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
   const [language, setLanguage] = useState<Language>('auto');
   const [autoScroll, setAutoScroll] = useState(true);
   const [providerId, setProviderId] = useState<ProviderId | null>(null);
+  const [translate, setTranslate] = useState(() => localStorage.getItem(TRANSLATE_KEY) === '1');
   const providers = info?.providers ?? [];
 
   // 預設：上次選的（如果這台電腦還能用），否則伺服器建議的
@@ -36,6 +38,13 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
     localStorage.setItem(PREF_KEY, id);
   };
   const provider = providers.find((p) => p.id === providerId) ?? null;
+  // 模擬模式用模擬翻譯（不需要金鑰）；其他服務要有 OpenAI 金鑰才能翻譯
+  const canTranslate = !!provider && (provider.mock || !!info?.translation?.available);
+  const wantTranslate = translate && canTranslate;
+  const toggleTranslate = (on: boolean) => {
+    setTranslate(on);
+    localStorage.setItem(TRANSLATE_KEY, on ? '1' : '0');
+  };
   const finals = r.segments.filter((s) => s.is_final);
   const showMock = r.sessionId ? r.mock : !!provider?.mock;
 
@@ -88,13 +97,28 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
             {!info?.gpu && providers.some((p) => p.id === 'openai') && ' · 這台電腦沒有 NVIDIA 顯示卡，只能使用 OpenAI'}
           </div>
         )}
+        <div className="translate-row">
+          <label className="check">
+            <input type="checkbox" checked={wantTranslate} disabled={r.active || !canTranslate}
+              onChange={(e) => toggleTranslate(e.target.checked)} />
+            中英即時翻譯
+          </label>
+          <span className="muted small">
+            {!canTranslate && provider
+              ? `無法使用：${info?.translation?.reason ?? '翻譯服務沒有設定'}`
+              : provider?.mock
+                ? '模擬模式會產生「【模擬翻譯】」，不會呼叫翻譯服務'
+                : <>每一句確認後，中文翻成英文、英文翻成繁體中文。<b>辨識出的文字會傳到 OpenAI 翻譯</b>
+                  （{info?.translation?.model}）{provider && !provider.cloud ? '，錄音本身不會離開這台電腦' : ''}</>}
+          </span>
+        </div>
         {providers.filter((p) => !p.available && p.reason).map((p) => (
           <div key={p.id} className="alert warn">{p.label}：{p.reason}</div>
         ))}
         <div className="buttons">
           {!r.active && (
             <button className="primary big" disabled={!provider?.available}
-              onClick={() => provider && r.start(title, language, provider.id)}>● 開始錄音</button>
+              onClick={() => provider && r.start(title, language, provider.id, wantTranslate)}>● 開始錄音</button>
           )}
           {r.phase === 'recording' && <button className="big" onClick={r.pause}>⏸ 暫停</button>}
           {r.phase === 'paused' && <button className="big" onClick={r.resume}>▶ 繼續</button>}
@@ -134,7 +158,7 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
           <label className="check"><input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} /> 自動捲動</label>
           <CopyButton text={transcriptText(finals)} />
         </div>
-        <TranscriptView segments={r.segments} autoScroll={autoScroll}
+        <TranscriptView segments={r.segments} autoScroll={autoScroll} awaitTranslation={r.translating && r.active}
           empty={r.active ? '開始說話後，文字會出現在這裡（灰色是辨識中，黑色是已確認）' : '按「開始錄音」開始'} />
       </section>
     </div>

@@ -58,6 +58,10 @@ class Settings:
     openai_api_key: str = field(default_factory=lambda: _openai_key()[0])
     openai_key_source: str = field(default_factory=lambda: _openai_key()[1])
     openai_model: str = field(default_factory=lambda: os.environ.get("OPENAI_TRANSCRIBE_MODEL", "gpt-live-transcribe").strip())
+    # 中英即時翻譯用的文字模型
+    translate_model: str = field(default_factory=lambda: os.environ.get("OPENAI_TRANSLATE_MODEL", "gpt-5.4-mini").strip())
+    # 翻譯時附上前面幾句當作上下文（只供理解，不翻譯）
+    translate_context: int = field(default_factory=lambda: int(_float("TRANSLATE_CONTEXT", 2)))
     local_model: str = field(default_factory=lambda: os.environ.get("LOCAL_WHISPER_MODEL", "large-v3").strip())
     local_partial_interval: float = field(default_factory=lambda: _float("LOCAL_PARTIAL_INTERVAL", 2.0))
     # 只供開發測試：沒有 NVIDIA 顯示卡也允許本機模型（用 CPU，速度跟不上即時）

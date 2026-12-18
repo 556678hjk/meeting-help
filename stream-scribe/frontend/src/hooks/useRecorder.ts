@@ -14,6 +14,8 @@ export interface LiveSegment {
   end_time: number | null;
   language: string | null;
   is_final: boolean;
+  translation?: string | null;
+  translationFailed?: boolean;
 }
 
 export interface Latency {
@@ -38,6 +40,15 @@ export function applyEvent(prev: LiveSegment[], ev: TranscriptEvent): LiveSegmen
   return next;
 }
 
+/** 收到譯文：放到對應的段落（找不到就忽略，例如空白的 final 已被移除）。 */
+export function applyTranslation(prev: LiveSegment[], segmentId: string, text: string | null): LiveSegment[] {
+  const i = prev.findIndex((s) => s.segment_id === segmentId);
+  if (i < 0) return prev;
+  const next = prev.slice();
+  next[i] = text === null ? { ...prev[i], translationFailed: true } : { ...prev[i], translation: text };
+  return next;
+}
+
 export function useRecorder() {
   const [phase, setPhase] = useState<Phase>('idle');
   const [mic, setMic] = useState<MicState>('unknown');
@@ -49,6 +60,7 @@ export function useRecorder() {
   const [warning, setWarning] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mock, setMock] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [latency, setLatency] = useState<Latency>({ firstPartial: null, lastFinal: null });
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -124,10 +136,18 @@ export function useRecorder() {
         setSegments((prev) => applyEvent(prev, ev));
         break;
       }
+      case 'translation':
+        setSegments((prev) => applyTranslation(prev, ev.segment_id, ev.text));
+        break;
       case 'status':
         if (ev.status === 'paused' || ev.status === 'recording') setPhase(ev.status);
         break;
       case 'error':
+        if (ev.code === 'translate_warning') {
+          setWarning(ev.message); // 翻譯失敗：逐字稿照常
+          if (ev.segment_id) setSegments((prev) => applyTranslation(prev, ev.segment_id!, null));
+          break;
+        }
         if (ev.code === 'asr_warning') {
           setWarning(ev.message); // 不中斷錄音的警告（例如某一段辨識失敗、自動重新連線）
           break;
@@ -144,13 +164,14 @@ export function useRecorder() {
     }
   }, []);
 
-  const start = useCallback(async (title: string, language: Language, providerId: ProviderId) => {
+  const start = useCallback(async (title: string, language: Language, providerId: ProviderId, translate: boolean) => {
     setError(null);
     setWarning(null);
     setSegments([]);
     setElapsed(0);
     setLatency({ firstPartial: null, lastFinal: null });
     setSessionId(null);
+    setTranslating(translate);
     pausedRef.current = false;
     completedRef.current = false;
     speech.current = { talking: false, startedAt: 0, endedAt: 0, gotFirstPartial: false };
@@ -164,7 +185,7 @@ export function useRecorder() {
       const stream = await openMicrophone();
       setMic('granted');
       streamRef.current = stream;
-      const session = await api.createSession(title, language, providerId);
+      const session = await api.createSession(title, language, providerId, translate);
       setSessionId(session.session_id);
       setConn('connecting');
       const ws = new WebSocket(wsUrl(session.session_id));
@@ -250,6 +271,6 @@ export function useRecorder() {
     return () => window.removeEventListener('beforeunload', h);
   }, [active]);
 
-  return { phase, active, mic, conn, segments, elapsed, level, error, warning, sessionId, mock, latency,
+  return { phase, active, mic, conn, segments, elapsed, level, error, warning, sessionId, mock, latency, translating,
     start, pause, resume, stop };
 }

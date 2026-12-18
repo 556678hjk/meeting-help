@@ -10,6 +10,7 @@ from ..asr import ASRError, provider_list, resolve_provider
 from ..asr.providers import nvidia_gpu
 from ..schemas.models import CreateSession, Session, SessionSummary
 from ..storage.store import ACTIVE, SessionNotFound, TranscriptStore
+from ..translate import translation_info
 
 router = APIRouter(prefix="/api")
 
@@ -36,7 +37,12 @@ def to_txt(s: Session) -> str:
     lines = [s.title, f"建立時間：{s.created_at}　ASR：{s.asr_provider}", ""]
     if s.asr_provider == "mock":
         lines.insert(1, "※ 模擬模式產生的文字，不是真實語音辨識結果")
-    lines += [f"[{fmt_ts(seg.start_time)}] {seg.text}" for seg in s.segments if seg.text]
+    for seg in s.segments:
+        if not seg.text:
+            continue
+        lines.append(f"[{fmt_ts(seg.start_time)}] {seg.text}")
+        if seg.translation:
+            lines.append(f"{' ' * 11}→ {seg.translation}")
     return "\n".join(lines) + "\n"
 
 
@@ -48,7 +54,7 @@ def info(request: Request):
     except ASRError:
         default = None
     return {"providers": provider_list(s), "default_provider": default, "gpu": nvidia_gpu(),
-            "openai_key_source": s.openai_key_source or None,
+            "openai_key_source": s.openai_key_source or None, "translation": translation_info(s),
             "chunk_ms": s.chunk_ms, "final_timeout": s.final_timeout}
 
 
@@ -58,7 +64,9 @@ def create_session(body: CreateSession, request: Request):
         provider = resolve_provider(request.app.state.settings, body.provider)
     except ASRError as e:
         raise HTTPException(400, str(e)) from None
-    return _store(request).create(body.title, body.language, provider)
+    if body.translate and provider != "mock" and not translation_info(request.app.state.settings)["available"]:
+        raise HTTPException(400, translation_info(request.app.state.settings)["reason"])
+    return _store(request).create(body.title, body.language, provider, translate=body.translate)
 
 
 @router.get("/sessions", response_model=list[SessionSummary])

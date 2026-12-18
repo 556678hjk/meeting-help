@@ -9,6 +9,8 @@ export interface Segment {
   language: string | null;
   text: string;
   is_final: boolean;
+  translation?: string | null;
+  translation_language?: string | null;
 }
 
 export interface Session {
@@ -20,6 +22,7 @@ export interface Session {
   status: SessionStatus;
   language: Language;
   asr_provider: string;
+  translate?: boolean;
   duration_seconds: number | null;
   segments: Segment[];
   complete: boolean | null;
@@ -53,8 +56,16 @@ export interface ProviderInfo {
   reason: string | null;
 }
 
+export interface TranslationInfo {
+  available: boolean;
+  model: string;
+  cloud: boolean;
+  reason: string | null;
+}
+
 export interface ServerInfo {
   providers: ProviderInfo[];
+  translation: TranslationInfo;
   default_provider: ProviderId | null;
   gpu: string | null;
   openai_key_source: string | null;
@@ -76,8 +87,9 @@ export interface TranscriptEvent extends EventBase {
 export type ServerEvent =
   | (EventBase & { type: 'ready'; provider: string; mock: boolean; sample_rate: number; chunk_ms: number })
   | TranscriptEvent
+  | (EventBase & { type: 'translation'; segment_id: string; text: string; language: string })
   | (EventBase & { type: 'status'; status: SessionStatus })
-  | (EventBase & { type: 'error'; code: string; message: string })
+  | (EventBase & { type: 'error'; code: string; message: string; segment_id?: string })
   | (EventBase & { type: 'completed'; complete: boolean; duration_seconds: number; segment_count: number });
 
 export const STATUS_TEXT: Record<SessionStatus, string> = {

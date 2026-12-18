@@ -7,9 +7,22 @@ interface Seg {
   start_time: number | null;
   language: string | null;
   is_final: boolean;
+  translation?: string | null;
+  translationFailed?: boolean;
 }
 
-export function TranscriptView({ segments, autoScroll, empty }: { segments: Seg[]; autoScroll: boolean; empty: string }) {
+/** 跟後端一樣：只有數字或符號的句子不翻譯 */
+const translatable = (text: string) => /[\u3400-\u9fffA-Za-z]/.test(text);
+
+const htmlLang = (lang: string | null | undefined) => (lang?.startsWith('en') ? 'en' : 'zh-Hant');
+
+/**
+ * 逐字稿：每段一列。有譯文時顯示在原文下方。
+ * awaitTranslation：這場有開翻譯，已確認但還沒有譯文的段落顯示「翻譯中…」。
+ */
+export function TranscriptView({ segments, autoScroll, empty, showTranslation = true, awaitTranslation = false }: {
+  segments: Seg[]; autoScroll: boolean; empty: string; showTranslation?: boolean; awaitTranslation?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (autoScroll && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -21,7 +34,15 @@ export function TranscriptView({ segments, autoScroll, empty }: { segments: Seg[
       {segments.map((s) => (
         <div key={s.segment_id} className={`seg${s.is_final ? '' : ' partial'}`}>
           <span className="ts">{fmtTime(s.start_time)}</span>
-          <span className="text" lang={s.language?.startsWith('en') ? 'en' : 'zh-Hant'}>{s.text}</span>
+          <div className="body">
+            <span className="text" lang={htmlLang(s.language)}>{s.text}</span>
+            {showTranslation && s.translation && (
+              <span className="tr" lang={s.language?.startsWith('en') ? 'zh-Hant' : 'en'}>{s.translation}</span>
+            )}
+            {showTranslation && s.translationFailed && <span className="tr failed">（這句翻譯失敗）</span>}
+            {showTranslation && awaitTranslation && s.is_final && !s.translation && !s.translationFailed
+              && translatable(s.text) && <span className="tr pending">翻譯中…</span>}
+          </div>
         </div>
       ))}
     </div>

@@ -64,7 +64,13 @@ input, select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); 
 .transcript { flex: 1; overflow-y: auto; min-height: 240px; max-height: 60vh; padding: 4px 2px; line-height: 1.7; }
 .seg { display: flex; gap: 12px; padding: 4px 0; }
 .seg .ts { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 44px; padding-top: 4px; }
-.seg .text { flex: 1; font-size: 16px; white-space: pre-wrap; word-break: break-word; }
+.seg .body { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.seg .text { font-size: 16px; white-space: pre-wrap; word-break: break-word; }
+.seg .tr { font-size: 14px; color: #1a5fb4; white-space: pre-wrap; word-break: break-word; }
+.seg .tr.pending { color: #9aa0a6; font-style: italic; }
+.seg .tr.failed { color: #b06000; font-size: 12px; }
+.translate-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.translate-row .check { white-space: nowrap; font-weight: 600; }
 .seg.partial .text { color: #9aa0a6; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
 

@@ -80,12 +80,12 @@ class TranscriptStore:
             return session
 
     # ------------------------------------------------------------ 公開
-    def create(self, title: str, language: str, provider: str) -> Session:
+    def create(self, title: str, language: str, provider: str, translate: bool = False) -> Session:
         sid = str(uuid.uuid4())
         ts = now_iso()
         session = Session(session_id=sid, title=title.strip() or f"錄音 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
                           created_at=ts, updated_at=ts, status="recording", language=language,
-                          asr_provider=provider)
+                          asr_provider=provider, translate=translate)
         path = self.dir / f"{datetime.now().strftime('%Y-%m-%d')}_{sid}.json"
         with self._lock(sid):
             self._write(path, session)
@@ -120,6 +120,21 @@ class TranscriptStore:
 
         self._update(session_id, fn)
         return added
+
+    def set_translation(self, session_id: str, segment_id: str, text: str, language: str) -> bool:
+        """把譯文存到對應的段落；找不到段落（例如是空白的 final 沒存）就回傳 False。"""
+        found = False
+
+        def fn(s: Session) -> None:
+            nonlocal found
+            for seg in s.segments:
+                if seg.segment_id == segment_id:
+                    seg.translation, seg.translation_language = text, language
+                    found = True
+                    return
+
+        self._update(session_id, fn)
+        return found
 
     def set_status(self, session_id: str, status: str, *, duration: Optional[float] = None,
                    complete: Optional[bool] = None, error: Optional[str] = None) -> Session:
