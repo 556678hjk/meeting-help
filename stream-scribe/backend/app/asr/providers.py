@@ -53,7 +53,7 @@ def provider_list(settings) -> list[dict]:
         "id": "openai", "label": "OpenAI 即時轉錄", "detail": settings.openai_model, "mock": False,
         "sample_rate": OpenAIRealtimeASR.sample_rate, "cloud": True, "price_per_min": price,
         "available": bool(settings.openai_api_key),
-        "reason": None if settings.openai_api_key else "沒有設定 OPENAI_API_KEY（在 stream-scribe/.env 設定）",
+        "reason": None if settings.openai_api_key else "還沒有設定 OpenAI API 金鑰（到「會議整理」頁設定）",
     })
     if gpu or settings.local_allow_cpu:
         ok = local_installed()

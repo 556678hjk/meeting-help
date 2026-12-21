@@ -26,7 +26,7 @@ class FakeTranslator(Translator):
         await asyncio.sleep(self.delay)
         if self.fail:
             raise TranslateError("假的錯誤")
-        return f"<{target}>{text}"
+        return f"<{target}>{text}", {"requests": 1, "input_tokens": 10, "output_tokens": 5}
 
 
 @pytest.fixture
@@ -99,6 +99,9 @@ def test_translations_sent_and_saved(client_with):
     assert [m["type"] for m in seen].index("completed") > max(i for i, m in enumerate(seen) if m["type"] == "translation")
     # 上下文：第二句翻譯時帶著第一句（空白 final 不算）
     assert tr.calls[1] == ("Let's review the BIM model", "zh-TW", ["我們先看模型"])
+    # 用量：翻了兩句
+    assert c.get(f"/api/sessions/{sid}").json()["usage"]["translate"] == {
+        "requests": 2, "input_tokens": 20, "output_tokens": 10}
     segs = {s["segment_id"]: s for s in c.get(f"/api/sessions/{sid}").json()["segments"]}
     assert segs["S001"]["translation"] == "<en>我們先看模型" and segs["S001"]["translation_language"] == "en"
     assert segs["S004"]["translation"] is None
@@ -168,7 +171,7 @@ def test_translate_requires_key_for_real_provider(client_with, settings):
     settings.enable_mock = True
     c = client_with()
     info = c.get("/api/info").json()["translation"]
-    assert info["available"] is False and "OPENAI_API_KEY" in info["reason"]
+    assert info["available"] is False and "金鑰" in info["reason"]
     r = c.post("/api/sessions", json={"title": "x", "language": "zh", "provider": "mock", "translate": True})
     assert r.status_code == 201  # 模擬模式不需要金鑰
     # 真實的辨識服務（本機 Whisper：不需要金鑰就能辨識）+ 翻譯：沒有金鑰要拒絕，並說明原因
@@ -177,7 +180,7 @@ def test_translate_requires_key_for_real_provider(client_with, settings):
     if not (local and local["available"]):
         pytest.skip("這台電腦沒有安裝 faster-whisper")
     r = c.post("/api/sessions", json={"title": "x", "language": "zh", "provider": "local", "translate": True})
-    assert r.status_code == 400 and "OPENAI_API_KEY" in r.json()["detail"]
+    assert r.status_code == 400 and "金鑰" in r.json()["detail"]
     r = c.post("/api/sessions", json={"title": "x", "language": "zh", "provider": "local", "translate": False})
     assert r.status_code == 201
 
@@ -196,11 +199,14 @@ def test_openai_translator_request_and_retry():
         calls.append(req)
         if len(calls) == 1:
             return httpx.Response(500, json={"error": {"message": "server busy"}})
-        return httpx.Response(200, json={"choices": [{"message": {"content": " Hello. "}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": " Hello. "}}],
+                                             "usage": {"prompt_tokens": 40, "completion_tokens": 3,
+                                                       "prompt_tokens_details": {"cached_tokens": 0}}})
 
     t = _translator(handler)
     out = asyncio.run(t.translate("你好", "en", ["前一句"]))
-    assert out == "Hello." and len(calls) == 2
+    assert out[0] == "Hello." and len(calls) == 2
+    assert out[1]["input_tokens"] == 40 and out[1]["output_tokens"] == 3 and out[1]["requests"] == 1
     import json
     body = json.loads(calls[1].content)
     assert body["model"] == "gpt-5.4-mini" and body["reasoning_effort"] == "none"

@@ -238,3 +238,48 @@ def test_delete_active_session_refused(make_client):
         ws.send_json({"type": "stop"})
         receive_until(ws, "completed")
     assert c.delete(f"/api/sessions/{sid}").status_code == 204
+
+
+def test_info_data_dir_and_open_folder(make_client, settings, monkeypatch):
+    import os
+    import subprocess
+    opened = []
+    monkeypatch.setattr(os, "startfile", lambda p: opened.append(str(p)), raising=False)
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: opened.append(args[-1]))
+    c = make_client()
+    info = c.get("/api/info").json()
+    assert info["data_dir"] == str(settings.data_dir.resolve())
+    r = c.post("/api/open-folder")
+    assert r.status_code == 204 and opened == [str(settings.data_dir.resolve())]
+    # 不接受瀏覽器指定路徑：多送的內容一律忽略，只開逐字稿資料夾
+    c.post("/api/open-folder", json={"path": "C:\\Windows"})
+    assert opened[-1] == str(settings.data_dir.resolve())
+
+
+def test_second_server_does_not_interrupt_live_recording(settings):
+    """同一個資料夾開兩個伺服器：後開的不能把前一個正在錄音的 session 標成中斷。"""
+    from fastapi.testclient import TestClient
+
+    from app.asr import create_adapter
+    from app.main import create_app
+
+    def app():
+        return create_app(settings, lambda n: create_adapter(n, settings))
+
+    with TestClient(app()) as first:
+        sid = new_session(first)  # 狀態 recording，第一個伺服器正在用
+        with TestClient(app()) as second:
+            assert second.get(f"/api/sessions/{sid}").json()["status"] == "recording"
+    # 兩個都關掉之後再開：這時候才是真的異常結束，要標成中斷
+    with TestClient(app()) as third:
+        s = third.get(f"/api/sessions/{sid}").json()
+        assert s["status"] == "interrupted" and "伺服器" in s["error"]
+
+
+def test_completed_clears_old_error(make_client):
+    c = make_client()
+    sid = new_session(c)
+    store = c.app.state.store
+    store.set_status(sid, "interrupted", error="舊的錯誤")
+    store.set_status(sid, "completed")
+    assert c.get(f"/api/sessions/{sid}").json()["error"] is None

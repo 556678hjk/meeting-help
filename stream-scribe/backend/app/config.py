@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]  # stream-scribe/
 
@@ -28,17 +29,15 @@ def _load_dotenv() -> None:
             os.environ.setdefault(key, value)
 
 
+# 系統環境變數裡的金鑰（讀 .env 之前先記下來，才分得出來源）
+_OS_OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
 _load_dotenv()
+if not _OS_OPENAI_KEY:
+    os.environ.pop("OPENAI_API_KEY", None)  # .env 裡的金鑰每次重新讀檔（網頁上改了馬上生效），不留在環境變數
 
-# 同一個 repo 的 audio-transcriber 已經存了 OpenAI 金鑰：StreamScribe 沒有設定時借用它
-SIBLING_ENV = ROOT.parent / "audio-transcriber" / ".env"
-
-
-def _openai_key() -> tuple[str, str]:
-    if os.environ.get("OPENAI_API_KEY"):
-        return os.environ["OPENAI_API_KEY"].strip(), "stream-scribe/.env"
-    key = _read_env_file(SIBLING_ENV).get("OPENAI_API_KEY", "")
-    return (key, "audio-transcriber/.env") if key else ("", "")
+# OpenAI 金鑰和 audio-transcriber 共用：存在 audio-transcriber/.env（兩邊的網頁都可以設定）
+SHARED_ENV = ROOT.parent / "audio-transcriber" / ".env"
+OWN_ENVS = (ROOT / ".env", ROOT / "backend" / ".env")
 
 
 def _float(name: str, default: float) -> float:
@@ -55,8 +54,13 @@ class Settings:
     default_provider: str = field(default_factory=lambda: os.environ.get("ASR_PROVIDER", "openai").strip().lower())
     # 模擬模式：只在 ENABLE_MOCK=1 或沒有任何真實服務可用時出現
     enable_mock: bool = field(default_factory=lambda: os.environ.get("ENABLE_MOCK", "0") in ("1", "true", "yes"))
-    openai_api_key: str = field(default_factory=lambda: _openai_key()[0])
-    openai_key_source: str = field(default_factory=lambda: _openai_key()[1])
+    # 金鑰檔：自己的 .env（有設定時優先）和共用的 audio-transcriber/.env。每次用到時重新讀，網頁上改了馬上生效
+    own_env_files: tuple[Path, ...] = OWN_ENVS
+    shared_env_file: Path = SHARED_ENV
+    os_openai_key: str = _OS_OPENAI_KEY
+    _key_override: Optional[str] = field(default=None, repr=False)
+    # 會議整理用的文字模型（沒設定時用 audio-transcriber 設定的預設模型）
+    summary_model_env: str = field(default_factory=lambda: os.environ.get("OPENAI_SUMMARY_MODEL", "").strip())
     openai_model: str = field(default_factory=lambda: os.environ.get("OPENAI_TRANSCRIBE_MODEL", "gpt-live-transcribe").strip())
     # 中英即時翻譯用的文字模型
     translate_model: str = field(default_factory=lambda: os.environ.get("OPENAI_TRANSLATE_MODEL", "gpt-5.4-mini").strip())
@@ -76,6 +80,40 @@ class Settings:
     frontend_dist: Path = ROOT / "frontend" / "dist"
     # 單一 binary frame 上限（100 ms 的 16 kHz PCM16 是 3200 bytes；留足餘裕）
     max_frame_bytes: int = 64 * 1024
+
+
+    # ---- OpenAI 金鑰
+    def openai_key_lookup(self) -> tuple[str, str]:
+        """（金鑰, 來源）。順序：stream-scribe/.env → 共用的 audio-transcriber/.env → 系統環境變數。"""
+        if self._key_override is not None:
+            return self._key_override, "測試" if self._key_override else ""
+        for path in self.own_env_files:
+            key = _read_env_file(path).get("OPENAI_API_KEY", "").strip()
+            if key:
+                return key, f"stream-scribe/{path.relative_to(ROOT).as_posix()}" if path.is_relative_to(ROOT) else str(path)
+        key = _read_env_file(self.shared_env_file).get("OPENAI_API_KEY", "").strip()
+        if key:
+            return key, "audio-transcriber/.env（共用）"
+        if self.os_openai_key:
+            return self.os_openai_key, "系統環境變數"
+        return "", ""
+
+    @property
+    def openai_api_key(self) -> str:
+        return self.openai_key_lookup()[0]
+
+    @openai_api_key.setter
+    def openai_api_key(self, value: str) -> None:  # 測試用：固定一把金鑰，不讀檔
+        self._key_override = value
+
+    @property
+    def openai_key_source(self) -> str:
+        return self.openai_key_lookup()[1]
+
+    @property
+    def summary_model(self) -> str:
+        return (self.summary_model_env or _read_env_file(self.shared_env_file).get("OPENAI_MODEL", "").strip()
+                or "gpt-5.4-mini")
 
 
 settings = Settings()

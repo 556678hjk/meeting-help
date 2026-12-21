@@ -63,6 +63,24 @@ def language_fields(model: str, language: str) -> dict:
     return {"language": language}
 
 
+def parse_usage(u: Optional[dict]) -> Optional[dict]:
+    """OpenAI 回報的用量：gpt-live-transcribe 是 {"type": "duration", "seconds": 6}（按秒計費），
+    用 token 計費的模型是 {"type": "tokens", "input_tokens": ..., "output_tokens": ...}。"""
+    if not isinstance(u, dict):
+        return None
+    out: dict = {"requests": 1}
+    if u.get("type") == "duration":
+        out["seconds"] = u.get("seconds") or 0
+    else:
+        for k in ("input_tokens", "output_tokens"):
+            if isinstance(u.get(k), (int, float)):
+                out[k] = u[k]
+        details = u.get("input_token_details") or {}
+        if isinstance(details.get("audio_tokens"), (int, float)):
+            out["audio_tokens"] = details["audio_tokens"]
+    return out
+
+
 class OpenAIRealtimeASR(ASRAdapter):
     name = "openai"
     sample_rate = SAMPLE_RATE
@@ -311,7 +329,8 @@ class OpenAIRealtimeASR(ASRAdapter):
             t.done = True
             langs = m.get("languages") or []
             lang = langs[0].get("code") if langs and isinstance(langs[0], dict) else None
-            self.q.put_nowait(ASREvent("final", m["item_id"], m.get("transcript") or "", t.start, t.end, lang))
+            self.q.put_nowait(ASREvent("final", m["item_id"], m.get("transcript") or "", t.start, t.end, lang,
+                                       usage=parse_usage(m.get("usage"))))
             self.outstanding.discard(id(t))
             self._check_idle()
         elif typ == "conversation.item.input_audio_transcription.failed":

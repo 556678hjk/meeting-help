@@ -96,6 +96,11 @@ def settings(tmp_path) -> Settings:
     s.enable_mock = True
     s.final_timeout = 1.0
     s.frontend_dist = tmp_path / "no-dist"
+    # 金鑰檔指到暫存資料夾：測試不會讀到、也不會改到真的 .env
+    (tmp_path / "audio-transcriber").mkdir()
+    s.own_env_files = (tmp_path / "stream-scribe.env", tmp_path / "backend.env")
+    s.shared_env_file = tmp_path / "audio-transcriber" / ".env"
+    s.os_openai_key = ""
     return s
 
 

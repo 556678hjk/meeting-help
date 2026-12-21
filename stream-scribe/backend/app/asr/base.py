@@ -34,6 +34,8 @@ class ASREvent:
     start: Optional[float] = None    # 秒，provider 累積音訊時間；沒有可靠資訊就是 None
     end: Optional[float] = None
     language: Optional[str] = None
+    # 這一句的用量（只有 final；服務有回報才有），例如 {"seconds": 6, "requests": 1}
+    usage: Optional[dict] = None
 
 
 class ASRError(Exception):

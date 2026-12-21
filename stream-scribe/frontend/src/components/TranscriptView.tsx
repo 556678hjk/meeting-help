@@ -19,9 +19,11 @@ const htmlLang = (lang: string | null | undefined) => (lang?.startsWith('en') ? 
 /**
  * 逐字稿：每段一列。有譯文時顯示在原文下方。
  * awaitTranslation：這場有開翻譯，已確認但還沒有譯文的段落顯示「翻譯中…」。
+ * onSeek：有錄音時，點時間跳到那一段。
  */
-export function TranscriptView({ segments, autoScroll, empty, showTranslation = true, awaitTranslation = false }: {
+export function TranscriptView({ segments, autoScroll, empty, showTranslation = true, awaitTranslation = false, onSeek }: {
   segments: Seg[]; autoScroll: boolean; empty: string; showTranslation?: boolean; awaitTranslation?: boolean;
+  onSeek?: (sec: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -33,7 +35,9 @@ export function TranscriptView({ segments, autoScroll, empty, showTranslation = 
       {segments.length === 0 && <p className="muted center">{empty}</p>}
       {segments.map((s) => (
         <div key={s.segment_id} className={`seg${s.is_final ? '' : ' partial'}`}>
-          <span className="ts">{fmtTime(s.start_time)}</span>
+          {onSeek && s.start_time != null
+            ? <button className="ts seek" title="從這裡播放" onClick={() => onSeek(s.start_time!)}>{fmtTime(s.start_time)}</button>
+            : <span className="ts">{fmtTime(s.start_time)}</span>}
           <div className="body">
             <span className="text" lang={htmlLang(s.language)}>{s.text}</span>
             {showTranslation && s.translation && (

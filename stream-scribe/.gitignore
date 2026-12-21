@@ -8,6 +8,7 @@ data/transcripts/*
 *.wav
 *.webm
 *.pcm
+*.mp3
 
 # Python
 .venv/

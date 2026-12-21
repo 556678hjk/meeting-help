@@ -53,7 +53,8 @@ class Translator:
     name = "base"
     is_mock = False
 
-    async def translate(self, text: str, target: str, context: list[str]) -> str:
+    async def translate(self, text: str, target: str, context: list[str]) -> tuple[str, Optional[dict]]:
+        """回傳（譯文, 用量）。用量例如 {"input_tokens": 120, "output_tokens": 20, "requests": 1}，沒有就是 None。"""
         raise NotImplementedError
 
     async def close(self) -> None:
@@ -65,9 +66,9 @@ class MockTranslator(Translator):
     name = "mock"
     is_mock = True
 
-    async def translate(self, text: str, target: str, context: list[str]) -> str:
+    async def translate(self, text: str, target: str, context: list[str]) -> tuple[str, Optional[dict]]:
         await asyncio.sleep(0.05)
-        return f"【模擬翻譯→{'英文' if target == 'en' else '中文'}】{text}"
+        return f"【模擬翻譯→{'英文' if target == 'en' else '中文'}】{text}", None  # 不花錢，沒有用量
 
 
 class OpenAITranslator(Translator):
@@ -78,7 +79,7 @@ class OpenAITranslator(Translator):
         # 整個伺服器共用一個連線池：連線保持開著，之後每句不用再建立 TLS 連線（約省 0.3–1 秒）
         self.client = httpx.AsyncClient(headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout)
 
-    async def translate(self, text: str, target: str, context: list[str]) -> str:
+    async def translate(self, text: str, target: str, context: list[str]) -> tuple[str, Optional[dict]]:
         body = {"model": self.model, "messages": build_messages(text, target, context),
                 "reasoning_effort": "none"}
         last: Exception | None = None
@@ -89,10 +90,11 @@ class OpenAITranslator(Translator):
                 last = e
             else:
                 if r.status_code == 200:
-                    out = (r.json()["choices"][0]["message"].get("content") or "").strip()
+                    data = r.json()
+                    out = (data["choices"][0]["message"].get("content") or "").strip()
                     if not out:
                         raise TranslateError("翻譯服務回傳空白")
-                    return out
+                    return out, _usage(data.get("usage"))
                 msg = _error_message(r)
                 if r.status_code in (401, 403):
                     raise TranslateError(f"OpenAI 金鑰無法使用翻譯（{msg}）")
@@ -107,6 +109,16 @@ class OpenAITranslator(Translator):
         await self.client.aclose()
 
 
+def _usage(u: Optional[dict]) -> Optional[dict]:
+    if not isinstance(u, dict):
+        return None
+    out = {"requests": 1, "input_tokens": u.get("prompt_tokens") or 0, "output_tokens": u.get("completion_tokens") or 0}
+    cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
+    if cached:
+        out["cached_tokens"] = cached
+    return out
+
+
 def _error_message(r: httpx.Response) -> str:
     try:
         return r.json()["error"]["message"][:200]
@@ -118,7 +130,7 @@ def translation_info(settings) -> dict:
     """給前端：翻譯能不能用、用哪個模型。模擬模式的錄音一律用模擬翻譯，不需要金鑰。"""
     ok = bool(settings.openai_api_key)
     return {"available": ok, "model": settings.translate_model, "cloud": True,
-            "reason": None if ok else "沒有設定 OPENAI_API_KEY（翻譯要用 OpenAI 的文字模型）"}
+            "reason": None if ok else "還沒有設定 OpenAI API 金鑰（到「會議整理」頁設定）"}
 
 
 def create_translator(settings, mock: bool) -> Translator:

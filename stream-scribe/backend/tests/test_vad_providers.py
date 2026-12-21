@@ -107,5 +107,5 @@ def test_api_rejects_unavailable_provider(make_client, settings, no_gpu):
     c = make_client()
     settings.openai_api_key = ""
     r = c.post("/api/sessions", json={"provider": "openai"})
-    assert r.status_code == 400 and "OPENAI_API_KEY" in r.json()["detail"]
+    assert r.status_code == 400 and "金鑰" in r.json()["detail"]
     assert c.post("/api/sessions", json={"provider": "local"}).status_code == 400

@@ -3,13 +3,14 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-rem ---- 後端：第一次執行時建立 Python 虛擬環境並安裝套件
+rem ---- 後端：第一次執行時建立 Python 虛擬環境
 if not exist "backend\.venv\Scripts\python.exe" (
-  echo [1/3] 建立 Python 環境並安裝套件（只有第一次）...
+  echo [1/3] 建立 Python 環境（只有第一次）...
   python -m venv backend\.venv || goto :nopython
   backend\.venv\Scripts\python -m pip install -q --upgrade pip
-  backend\.venv\Scripts\python -m pip install -q -r backend\requirements.txt || goto :fail
 )
+rem      套件：第一次、或 requirements.txt 有更新（包括 git pull 拉下來的）就安裝
+backend\.venv\Scripts\python scripts\backend_deps.py || goto :fail
 
 rem ---- 前端：沒建置過、或前端程式有更新（包括 git pull 拉下來的）就自動重新建置
 rem      結束代碼 0 = 最新、1 = 要建置、2 = 要先安裝套件再建置

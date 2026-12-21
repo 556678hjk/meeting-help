@@ -3,6 +3,7 @@ uvicorn[standard]>=0.29     # 也提供連到 OpenAI 用的 websockets
 pydantic>=2.5
 opencc-python-reimplemented>=0.1.7
 webrtcvad-wheels>=2.0.14    # 語音區段切分（VAD）
+imageio-ffmpeg>=0.5         # 內附 ffmpeg：保存錄音（MP3），不用另外安裝
 
 # 測試
 pytest>=8

@@ -15,6 +15,7 @@ const CONN_TEXT = { none: '未連線', connecting: '連線中…', connected: '�
 
 const PREF_KEY = 'streamscribe.provider';
 const TRANSLATE_KEY = 'streamscribe.translate';
+const AUDIO_KEY = 'streamscribe.saveAudio'; // 預設保存錄音：只有使用者取消勾選過才是 '0'
 
 export function RecorderPage({ info }: { info: ServerInfo | null }) {
   const r = useRecorder();
@@ -23,6 +24,7 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
   const [autoScroll, setAutoScroll] = useState(true);
   const [providerId, setProviderId] = useState<ProviderId | null>(null);
   const [translate, setTranslate] = useState(() => localStorage.getItem(TRANSLATE_KEY) === '1');
+  const [recordAudio, setRecordAudio] = useState(() => localStorage.getItem(AUDIO_KEY) !== '0');
   const providers = info?.providers ?? [];
 
   // 預設：上次選的（如果這台電腦還能用），否則伺服器建議的
@@ -44,6 +46,12 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
   const toggleTranslate = (on: boolean) => {
     setTranslate(on);
     localStorage.setItem(TRANSLATE_KEY, on ? '1' : '0');
+  };
+  const canRecord = !!info?.recording?.available;
+  const wantAudio = recordAudio && canRecord;
+  const toggleAudio = (on: boolean) => {
+    setRecordAudio(on);
+    localStorage.setItem(AUDIO_KEY, on ? '1' : '0');
   };
   const finals = r.segments.filter((s) => s.is_final);
   const showMock = r.sessionId ? r.mock : !!provider?.mock;
@@ -112,13 +120,25 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
                   （{info?.translation?.model}）{provider && !provider.cloud ? '，錄音本身不會離開這台電腦' : ''}</>}
           </span>
         </div>
+        <div className="translate-row">
+          <label className="check">
+            <input type="checkbox" checked={wantAudio} disabled={r.active || !canRecord}
+              onChange={(e) => toggleAudio(e.target.checked)} />
+            保存錄音（MP3）
+          </label>
+          <span className="muted small">
+            {!canRecord
+              ? `無法使用：${info?.recording?.reason ?? '讀取中…'}`
+              : `和逐字稿存在同一個資料夾，之後可以邊聽邊看、點時間跳到那一段。一小時約 ${info?.recording?.mb_per_hour ?? 28} MB`}
+          </span>
+        </div>
         {providers.filter((p) => !p.available && p.reason).map((p) => (
           <div key={p.id} className="alert warn">{p.label}：{p.reason}</div>
         ))}
         <div className="buttons">
           {!r.active && (
             <button className="primary big" disabled={!provider?.available}
-              onClick={() => provider && r.start(title, language, provider.id, wantTranslate)}>● 開始錄音</button>
+              onClick={() => provider && r.start(title, language, provider.id, wantTranslate, wantAudio)}>● 開始錄音</button>
           )}
           {r.phase === 'recording' && <button className="big" onClick={r.pause}>⏸ 暫停</button>}
           {r.phase === 'paused' && <button className="big" onClick={r.resume}>▶ 繼續</button>}
@@ -145,6 +165,7 @@ export function RecorderPage({ info }: { info: ServerInfo | null }) {
         {r.phase === 'done' && r.sessionId && (
           <div className="alert ok">
             已儲存 {finals.length} 段文字。<a href={`#/history/${r.sessionId}`}>查看這份逐字稿</a>
+            {finals.length > 0 && <>　·　<a href={`#/notes/${r.sessionId}`}>📋 會議整理</a></>}
           </div>
         )}
         {r.phase === 'disconnected' && r.sessionId && (

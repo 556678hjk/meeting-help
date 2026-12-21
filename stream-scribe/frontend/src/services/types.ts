@@ -13,6 +13,24 @@ export interface Segment {
   translation_language?: string | null;
 }
 
+/** 用量：transcribe（辨識）、translate（翻譯）各自累計，例如 { seconds, requests } 或 { input_tokens, output_tokens, requests } */
+export type Usage = Record<string, Record<string, number>>;
+
+export interface Todo { text: string; owner: string; done: boolean }
+
+/** 會議整理（AI 產生，可以修改） */
+export interface MeetingNotes {
+  purpose: string;
+  key_points: string[];
+  conclusions: string[];
+  todos: Todo[];
+  model: string;
+  created_at: string;
+  segment_count: number;
+  elapsed_seconds: number | null;
+  edited_at: string | null;
+}
+
 export interface Session {
   schema_version: number;
   session_id: string;
@@ -23,6 +41,10 @@ export interface Session {
   language: Language;
   asr_provider: string;
   translate?: boolean;
+  record_audio?: boolean;
+  audio_file?: string | null;
+  usage?: Usage;
+  notes?: MeetingNotes | null;
   duration_seconds: number | null;
   segments: Segment[];
   complete: boolean | null;
@@ -40,6 +62,10 @@ export interface SessionSummary {
   duration_seconds: number | null;
   segment_count: number;
   preview: string;
+  has_audio?: boolean;
+  has_notes?: boolean;
+  translate?: boolean;
+  usage?: Usage;
 }
 
 export type ProviderId = 'openai' | 'local' | 'mock';
@@ -63,14 +89,33 @@ export interface TranslationInfo {
   reason: string | null;
 }
 
+export interface RecordingInfo {
+  available: boolean;
+  format: string;
+  mb_per_hour: number;
+  reason: string | null;
+}
+
+export interface KeyInfo {
+  configured: boolean;
+  masked: string | null;
+  source: string | null;
+  shared_file: string;
+  verified?: boolean;
+}
+
 export interface ServerInfo {
   providers: ProviderInfo[];
   translation: TranslationInfo;
+  recording?: RecordingInfo;
+  openai_key: KeyInfo;
+  notes: { available: boolean; model: string };
   default_provider: ProviderId | null;
   gpu: string | null;
   openai_key_source: string | null;
   chunk_ms: number;
   final_timeout: number;
+  data_dir: string;
 }
 
 export const PROVIDER_SHORT: Record<string, string> = { openai: 'OpenAI', local: '本機 Whisper', mock: '模擬' };

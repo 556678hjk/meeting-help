@@ -14,6 +14,9 @@
     error      {session_id, code, message}
     completed  {session_id, complete, duration_seconds, segment_count}
 
+保存錄音（session.record_audio）：收到的音訊邊錄邊壓成 MP3，暫停的時間補靜音，失敗時送 error（code=audio_warning），
+逐字稿照常。
+
 翻譯失敗不會中斷錄音：送出 error（code=translate_warning），那一句沒有譯文。
 
 斷線（沒有收到 stop）時：session 標成 interrupted，已確認的 final 文字保留。不會自動重連。
@@ -35,6 +38,7 @@ from ..asr import ASRAdapter, ASRConfig, ASRError, ASREvent
 from ..schemas.models import ClientControl, ClientStart, Segment
 from ..storage.store import SessionNotFound, TranscriptStore
 from ..textproc import postprocess
+from ..recording import AudioRecorder, RecordingError
 from ..timeline import Timeline
 from ..translate import Translator, target_for
 
@@ -63,6 +67,7 @@ class Conn:
         self.translator: Optional[Translator] = None
         self.recent: deque[str] = deque(maxlen=max(settings.translate_context, 1))  # 翻譯用的上下文
         self.pending: set[asyncio.Task] = set()  # 還在翻譯中的句子
+        self.recorder: Optional[AudioRecorder] = None
 
     async def send(self, type_: str, **data: Any) -> None:
         if self.ws.application_state != WebSocketState.CONNECTED:
@@ -83,17 +88,19 @@ class Conn:
         if ev.key in self.finalized:  # final 之後同一句的任何事件（重複 final、遲到的 partial）都忽略
             return
         text, lang = postprocess(ev.text, ev.language, self.settings.opencc)
+        start, end = self.timeline.span(ev.start, ev.end)
         payload = {"segment_id": self.segment_id(ev.key), "text": text,
-                   "start_time": self.timeline.to_session(ev.start), "end_time": self.timeline.to_session(ev.end),
-                   "language": lang}
+                   "start_time": start, "end_time": end, "language": lang}
         if ev.type == "partial":
             await self.send("partial", **payload)
             return
         self.finalized.add(ev.key)
         if text.strip():
-            # 存檔要在通知用戶端之前：用戶端看到 final 時，JSON 一定已經有這段
-            await asyncio.to_thread(self.store.upsert_final, self.sid, Segment(**payload, is_final=True))
+            # 存檔要在通知用戶端之前：用戶端看到 final 時，JSON 一定已經有這段（用量一起寫入）
+            await asyncio.to_thread(self.store.upsert_final, self.sid, Segment(**payload, is_final=True), ev.usage)
             self.final_count += 1
+        elif ev.usage:  # 沒有文字，但服務還是計費了
+            await asyncio.to_thread(self.store.add_usage, self.sid, "transcribe", ev.usage)
         await self.send("final", **payload)
         if text.strip():
             self.start_translation(payload["segment_id"], text, lang)
@@ -113,13 +120,38 @@ class Conn:
 
     async def _translate(self, segment_id: str, text: str, target: str, context: list[str]) -> None:
         try:
-            out = await self.translator.translate(text, target, context)  # type: ignore[union-attr]
+            out, usage = await self.translator.translate(text, target, context)  # type: ignore[union-attr]
         except Exception as e:  # noqa: BLE001 —— 翻譯失敗不影響錄音
             await self.send("error", code="translate_warning", message=f"有一句沒有翻譯成功（{e}）",
                             segment_id=segment_id)
             return
-        await asyncio.to_thread(self.store.set_translation, self.sid, segment_id, out, target)
+        await asyncio.to_thread(self.store.set_translation, self.sid, segment_id, out, target, usage)
         await self.send("translation", segment_id=segment_id, text=out, language=target)
+
+    async def start_recording(self) -> None:
+        rec = AudioRecorder(self.store.audio_path(self.sid), self.sample_rate)
+        try:
+            await asyncio.to_thread(rec.start)
+        except RecordingError as e:
+            await self.send("error", code="audio_warning", message=f"無法保存錄音，這場只有逐字稿（{e}）")
+            return
+        self.recorder = rec
+        await asyncio.to_thread(self.store.set_audio_file, self.sid, rec.path.name)
+
+    def align_audio(self, session_t: float) -> None:
+        """錄音補靜音到 session 時間 session_t（繼續錄音、或暫停中按停止時）。
+        補的是「錄音長度」和「實際經過時間」的差：暫停的時間，加上一開始連線等待等等，
+        這樣繼續錄音後每一句的時間，在錄音裡也是同一個位置。"""
+        if self.recorder:
+            self.recorder.write_silence(session_t - self.recorder.seconds)
+
+    async def finish_recording(self) -> None:
+        rec, self.recorder = self.recorder, None
+        if rec is None:
+            return
+        err = await asyncio.to_thread(rec.close)
+        if err:
+            await self.send("error", code="audio_warning", message=err)
 
     async def pump(self) -> None:
         async for ev in self.adapter.receive_events():
@@ -192,6 +224,8 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
             return
 
         conn.timeline = Timeline()  # 時間從 start 開始算
+        if session.record_audio:
+            await conn.start_recording()
         pump_task = asyncio.create_task(conn.pump())
         await conn.send("ready", provider=adapter.name, mock=adapter.is_mock, sample_rate=adapter.sample_rate,
                         chunk_ms=state.settings.chunk_ms)
@@ -222,6 +256,8 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
                     await conn.send("error", code="bad_audio", message="音訊格式錯誤（需要 PCM16）")
                     continue
                 conn.timeline.add_audio(len(data) / 2 / conn.sample_rate)
+                if conn.recorder:
+                    conn.recorder.write(data)
                 await adapter.send_audio(data)
                 continue
             try:
@@ -235,6 +271,7 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
                 await conn.send("status", status="paused")
             elif ctl.type == "resume" and conn.timeline.paused:
                 conn.timeline.resume()
+                conn.align_audio(conn.timeline.resumed_at)
                 await asyncio.to_thread(store.set_status, session_id, "recording")
                 await conn.send("status", status="recording")
             elif ctl.type == "stop":
@@ -242,6 +279,8 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
 
         # ---- 停止：flush 剩下的音訊，等最後的結果（有時限）
         duration = conn.timeline.elapsed()
+        if conn.timeline.paused:  # 暫停中按停止：錄音也補到停止的時間
+            conn.align_audio(duration)
         complete = True
         try:
             await adapter.finish()
@@ -257,6 +296,7 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
             if late:
                 await conn.send("error", code="translate_warning",
                                 message=f"停止時還有 {len(late)} 句沒翻譯完，這幾句不會有譯文")
+        await conn.finish_recording()  # 錄音檔收尾，使用者看到「完成」時檔案已經可以播
         outcome = "completed"
         await asyncio.to_thread(store.set_status, session_id, "completed", duration=duration, complete=complete)
         await conn.send("completed", complete=complete, duration_seconds=round(duration, 3),
@@ -277,6 +317,10 @@ async def transcribe(ws: WebSocket, session_id: str):  # noqa: C901 —— 一�
         state.active.discard(session_id)
         for task in list(conn.pending):
             task.cancel()
+        if conn.recorder:  # 斷線或錯誤：已經錄到的部分照樣存好
+            rec, conn.recorder = conn.recorder, None
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(rec.close)
         if pump_task and not pump_task.done():
             pump_task.cancel()
             with contextlib.suppress(BaseException):

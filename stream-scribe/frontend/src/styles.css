@@ -73,6 +73,9 @@ input, select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); 
 .translate-row .check { white-space: nowrap; font-weight: 600; }
 .seg.partial .text { color: #9aa0a6; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+.data-dir { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
+.data-dir code { word-break: break-all; background: #f1f3f4; padding: 2px 6px; border-radius: 4px; }
+.data-dir button { font-size: 12px; padding: 2px 10px; }
 
 .history { list-style: none; margin: 0; padding: 0; }
 .history li { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -90,3 +93,38 @@ input, select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); 
 }
 .fixed-value { padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: #f8f9fa; }
 .provider-note { line-height: 1.6; }
+.seg .ts.seek { background: none; border: none; padding: 4px 0 0; cursor: pointer; color: #1a73e8; text-align: left; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
+.seg .ts.seek:hover { text-decoration: underline; }
+.player { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.player audio { width: min(100%, 480px); }
+.usage { margin-top: 2px; }
+
+/* 下載資料包 */
+.btn.primary-btn { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary-btn:hover { background: #1765cc; }
+
+/* OpenAI 金鑰 */
+.key-card p { margin: 0; }
+.key-card code { word-break: break-all; background: #f1f3f4; padding: 1px 5px; border-radius: 4px; }
+.key-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.key-row input { flex: 1; min-width: 220px; }
+.key-ok { color: var(--ok); font-weight: 600; }
+
+/* 會議整理 */
+.model-field { max-width: 220px; }
+.notes { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.notes-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.notes h3 { font-size: 15px; margin: 12px 0 2px; color: var(--primary); }
+.notes textarea { font: inherit; font-size: 15px; line-height: 1.6; width: 100%; resize: none; overflow: hidden;
+  border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; background: transparent; color: var(--text); }
+.notes textarea:hover { border-color: var(--line); }
+.notes textarea:focus { border-color: var(--primary); outline: none; background: #fff; }
+.edit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.edit-list li { display: flex; align-items: flex-start; gap: 6px; }
+.edit-list .bullet { padding-top: 5px; color: var(--muted); }
+.edit-list .item-del { border: none; background: none; color: var(--muted); padding: 4px 6px; visibility: hidden; }
+.edit-list li:hover .item-del, .edit-list li:focus-within .item-del { visibility: visible; }
+.todo-list input[type=checkbox] { margin-top: 8px; width: 16px; height: 16px; }
+.todo-list li.done textarea { text-decoration: line-through; color: var(--muted); }
+.todo-list .owner { width: 110px; font-size: 13px; padding: 4px 6px; margin-top: 2px; }
+.notes .add { align-self: flex-start; border: none; background: none; color: var(--primary); padding: 2px 6px; font-size: 13px; }

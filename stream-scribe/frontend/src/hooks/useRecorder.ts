@@ -148,6 +148,10 @@ export function useRecorder() {
           if (ev.segment_id) setSegments((prev) => applyTranslation(prev, ev.segment_id!, null));
           break;
         }
+        if (ev.code === 'audio_warning') {
+          setWarning(ev.message); // 錄音檔有問題：逐字稿照常
+          break;
+        }
         if (ev.code === 'asr_warning') {
           setWarning(ev.message); // 不中斷錄音的警告（例如某一段辨識失敗、自動重新連線）
           break;
@@ -164,7 +168,8 @@ export function useRecorder() {
     }
   }, []);
 
-  const start = useCallback(async (title: string, language: Language, providerId: ProviderId, translate: boolean) => {
+  const start = useCallback(async (title: string, language: Language, providerId: ProviderId, translate: boolean,
+    recordAudio = false) => {
     setError(null);
     setWarning(null);
     setSegments([]);
@@ -185,7 +190,7 @@ export function useRecorder() {
       const stream = await openMicrophone();
       setMic('granted');
       streamRef.current = stream;
-      const session = await api.createSession(title, language, providerId, translate);
+      const session = await api.createSession(title, language, providerId, translate, recordAudio);
       setSessionId(session.session_id);
       setConn('connecting');
       const ws = new WebSocket(wsUrl(session.session_id));

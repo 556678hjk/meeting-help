@@ -32,6 +32,23 @@ def test_timeline_includes_pause():
     assert tl.to_session(None) is None
 
 
+def test_timeline_span_snaps_padding_across_pause():
+    clock = FakeClock()
+    tl = Timeline(clock)
+    tl.add_audio(2.0)
+    clock.t += 2.0
+    tl.pause()
+    clock.t += 5.0
+    tl.resume()                # 音訊 2.0 = session 7.0
+    assert tl.resumed_at == 7.0
+    tl.add_audio(3.0)
+    # provider 在句子前面多留 0.3 秒，開頭落在暫停前：對齊到繼續錄音那一刻
+    assert tl.span(1.7, 3.0) == (7.0, 8.0)
+    # 真的跨過暫停的一句話（暫停前說了 1.5 秒）：開頭保留在暫停前
+    assert tl.span(0.5, 3.0) == (0.5, 8.0)
+    assert tl.span(None, 3.0) == (None, 8.0)
+
+
 def test_timeline_resume_without_pause_is_noop():
     tl = Timeline(FakeClock())
     tl.resume()
