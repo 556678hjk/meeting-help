@@ -20,7 +20,9 @@ import requests
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 
+import package
 import polisher
 import transcriber
 
@@ -506,6 +508,28 @@ def save_result(jid: str, body: dict, version: str = "original"):
 def job_audio(jid: str):
     job = get_job(jid)
     return FileResponse(job_dir(jid) / job["audio"])
+
+
+@app.get("/api/jobs/{jid}/package")
+def job_package(jid: str):
+    """下載資料包（ZIP）：錄音、逐字稿 CSV（有潤稿版就兩份）、會議記錄 Markdown（含重點整理）。"""
+    job = get_job(jid)
+    if job["status"] != "done":
+        raise HTTPException(400, "逐字稿還沒完成")
+    d = job_dir(jid)
+
+    def load(name: str):
+        p = d / name
+        return json.loads(p.read_text("utf-8")) if p.exists() else None
+
+    original = load(RESULT_FILES["original"])
+    if original is None:
+        raise HTTPException(404, "還沒有結果")
+    summary = load("summary.json")
+    meeting = (summary or {}).get("meeting") or meeting_time(job)
+    path = package.build(d / job["audio"], original, load(RESULT_FILES["polished"]), summary, meeting)
+    return FileResponse(path, media_type="application/zip", filename=f"{package.safe_name(job['filename'])}.zip",
+                        background=BackgroundTask(path.unlink, missing_ok=True))
 
 
 @app.delete("/api/jobs/{jid}")

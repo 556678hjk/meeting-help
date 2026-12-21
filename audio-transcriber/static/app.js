@@ -1115,6 +1115,22 @@ document.querySelectorAll('[data-export]').forEach((btn) => {
   };
 });
 
+// 下載資料包（ZIP，伺服器端產生）：先把還沒存的修改存起來，資料包才會是最新的
+$('packageBtn').onclick = async () => {
+  const btn = $('packageBtn');
+  btn.disabled = true;
+  try {
+    await flushSave();
+    if (summarySaveTimer && current.summary) await saveSummary();
+    const a = el('a', { href: `/api/jobs/${current.id}/package`, download: '' });
+    a.click();
+  } catch (e) {
+    alert(`下載失敗：${e.message}`);
+  } finally {
+    setTimeout(() => { btn.disabled = false; }, 1000);
+  }
+};
+
 function baseName() {
   return (current.result.filename || 'transcript').replace(/\.[^.]+$/, '');
 }
