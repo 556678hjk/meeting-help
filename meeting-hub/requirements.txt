@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn>=0.30
+requests>=2.32
+websockets>=14
+python-multipart>=0.0.18
+python-dotenv>=1.0
+imageio-ffmpeg>=0.5
+opencc-python-reimplemented>=0.1.7

@@ -1,0 +1,34 @@
+# Local meeting data and downloaded inference assets
+data/
+local-llm/
+.env
+.env.*
+__pycache__/
+*.pyc
+*.sqlite3*
+*.log
+*.gguf
+
+# Temporary development snapshots and one-off migration scripts
+*.before*
+*.v1.*
+*.v2.*
+check-ui-*.js
+claude-*.txt
+adapt_store.py
+finalize_wav.py
+finish_v2.py
+fix_import.py
+fix_v2.py
+merge_ui.py
+repair_wav.py
+reuse_existing.py
+reuse_notes.py
+simple_ui.py
+smoke_real.py
+smoke_v2.py
+speaker_smoke.py
+upgrade_v2.py
+workflow-panel.html
+workflow-style.html
+workflow-ui.html
