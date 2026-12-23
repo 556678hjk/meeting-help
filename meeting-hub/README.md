@@ -10,6 +10,7 @@ Meeting Hub 是獨立的整合介面，沿用本 repository 的 StreamScribe 與
 - 既有錄音或上傳音檔進階分析，完成後可重新分析。原始結果和人工作業版本分開保存。
 - 逐字稿校訂：點選時間戳播放、段落循環、發言人名稱與歸屬、逐段修改；不得將未辨識身分視為確認身分。
 - 會後重點與會議報告可視編輯、歷史查閱、Markdown 下載、可勾選待辦清單。
+- 訂正資料庫：儲存校訂時記住改正的錯字，之後的即時錄音與 API 音檔辨識自動訂正並標示「自動訂正」，可還原原文；與 audio-transcriber 共用，只存在本機，不傳送到 API。詳見 [shared/README.md](../shared/README.md)。
 - 歷史會議支援垃圾桶、復原及三次不同位置的永久刪除確認。刪除僅限 Hub 資料及本身已關聯音檔，獨立工具的原始錄音不受影響。
 
 ## 運算模式
@@ -34,4 +35,4 @@ Meeting Hub 是獨立的整合介面，沿用本 repository 的 StreamScribe 與
 
 ## 測試與資料
 
-執行 python meeting_store.py（合成資料的 SQLite 測試）。既有真人錄音、逐字稿、API 金鑰、資料庫、模型權重、私人預覽設定及中間開發快照均不納入 Git。不要把錄音服務對外公開。請取得參與者同意並適當管理會議內容。
+執行 python meeting_store.py（合成資料的 SQLite 測試）；訂正資料庫的測試在 repo 根目錄執行 python -m unittest discover -s shared/tests。既有真人錄音、逐字稿、API 金鑰、資料庫、模型權重、私人預覽設定及中間開發快照均不納入 Git。不要把錄音服務對外公開。請取得參與者同意並適當管理會議內容。

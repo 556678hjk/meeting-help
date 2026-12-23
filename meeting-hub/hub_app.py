@@ -5,10 +5,13 @@ from contextlib import closing
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
-import requests
+import requests, logging, sys
 from meeting_store import Store,StoreError
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"shared"))
+import correction_memory as cm  # shared local correction memory (never sent to any API)
 
 BASE=Path(__file__).parent
+log=logging.getLogger("meeting-hub")
 DATA=Path(os.getenv("MEETING_HUB_DATA",str(BASE/"data")))
 DATA.mkdir(parents=True,exist_ok=True)
 store=Store(DATA/"meetings.sqlite3")
@@ -240,6 +243,7 @@ def save_review(mid:str,vid:str,body:dict):
     get_meeting(mid)
     try:r=store.transcript(mid,vid)
     except (StoreError,ValueError):raise HTTPException(404,"找不到逐字稿")
+    root=review_source(mid,vid)  # machine version this review descends from
     payload=r["payload"];segments=payload["segments"];edits=body.get("segments");names=body.get("speakers")
     if not isinstance(edits,list) or len(edits)!=len(segments) or not isinstance(names,dict) or len(names)>1000:
         raise HTTPException(400,"校訂格式無效")
@@ -251,12 +255,55 @@ def save_review(mid:str,vid:str,body:dict):
         if seg.get("text")!=e["text"]:
             # Translation and summary may no longer be correct after editing.
             seg.pop("translation",None);seg.pop("translation_language",None)
+            cm.prune_auto_corrections(seg,e["text"])
         seg["text"]=e["text"];seg["speaker"]=e["speaker"];seg.pop("speaker_id",None)
     payload["speakers"]=names
     # Original AI summary stays with the original source version.
     payload.pop("notes",None);payload.pop("usage",None)
-    try:return store.import_transcript(mid,"manual","review:"+vid,payload)
+    try:saved=store.import_transcript(mid,"manual","review:"+vid,payload)
     except StoreError as e:raise HTTPException(400,str(e))
+    # Learn only after the human revision was stored; text only (never speaker names).
+    saved["corrections"]=learn_review(mid,root,[e["text"] for e in edits])
+    return saved
+
+def correction_doc(mid):return "hub:"+mid
+def with_corrections(mid,source,source_id,payload):
+    """Apply shared correction memory once per recognized source; a re-import replays the
+    corrections the first import received, so nothing is applied twice or retroactively."""
+    try:
+        prior=[v for v in store.transcript_versions(mid) if v["source"]==source and v["source_id"]==source_id]
+        if prior:return cm.replay_payload(payload,store.transcript(mid,prior[-1]["version_id"])["payload"])
+        return cm.memory().apply_payload(payload,source_app="hub",doc_key=correction_doc(mid),seg_prefix=f"{source}:{source_id}:")
+    except (cm.CorrectionMemoryError,StoreError,ValueError,TypeError,KeyError) as e:
+        log.warning("Correction memory skipped: %s",e)
+        return payload
+def learn_review(mid,root,texts):
+    segs=root["payload"].get("segments") or []
+    if len(segs)!=len(texts):return None
+    prefix=f'{root["source"]}:{root["source_id"]}:'
+    try:
+        scope=cm.detect_scope(root["payload"].get("language"),[s.get("text","") for s in segs if isinstance(s,dict)])
+        return cm.memory().learn("hub",("audio:"+root["source_id"] if root["source"]=="batch" and root["payload"].get("asr_provider")!="openai" else correction_doc(mid)),scope,[(prefix+str(i),seg,t) for i,(seg,t) in enumerate(zip(segs,texts))])
+    except (cm.CorrectionMemoryError,ValueError,TypeError) as e:
+        log.warning("Correction memory not updated: %s",e)
+        return {"error":"訂正資料庫暫時無法使用；校訂已儲存"}
+
+@app.get("/api/corrections")
+def corrections_list():
+    try:return {"rules":cm.memory().list_rules()}
+    except cm.CorrectionMemoryError as e:raise HTTPException(503,str(e))
+@app.patch("/api/corrections/{rid}")
+def corrections_toggle(rid:int,body:dict):
+    if not isinstance(body.get("enabled"),bool):raise HTTPException(400,"格式無效")
+    try:return cm.memory().set_enabled(rid,body["enabled"])
+    except KeyError:raise HTTPException(404,"找不到訂正規則")
+    except cm.CorrectionMemoryError as e:raise HTTPException(503,str(e))
+@app.delete("/api/corrections/{rid}")
+def corrections_delete(rid:int):
+    try:cm.memory().delete_rule(rid)
+    except KeyError:raise HTTPException(404,"找不到訂正規則")
+    except cm.CorrectionMemoryError as e:raise HTTPException(503,str(e))
+    return {"deleted":True}
 
 def stream_source(url,request):
     h=headers()

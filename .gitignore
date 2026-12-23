@@ -5,6 +5,8 @@ config.json
 
 # 錄音、逐字稿、模型紀錄
 audio-transcriber/data/
+# 共用的訂正資料庫（Meeting Hub 與 audio-transcriber）
+/data/
 *.m4a
 *.mp3
 *.wav

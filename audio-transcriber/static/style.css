@@ -253,3 +253,16 @@ dialog.wide { max-width: 860px; }
 .rec-dir button { font-size: 12px; padding: 2px 10px; }
 .ok { color: #188038; margin-top: 6px; word-break: break-all; }
 .pick-btn { width: 100%; margin-top: 6px; }
+
+/* 訂正資料庫 / 自動訂正 */
+.seg-cell { min-width: 0; }
+.auto-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 4px 0; }
+.auto-fix .muted { flex: 1; min-width: 160px; word-break: break-word; }
+.fix-badge { background: #fef7e0; color: #8a5a00; border: 1px solid #f3d27a; border-radius: 10px; padding: 0 8px;
+  font-size: 12px; font-weight: 600; cursor: help; white-space: nowrap; }
+.fix-undo { font-size: 12px; padding: 1px 8px; }
+.corr-list { max-height: 60vh; overflow: auto; }
+.corr-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.corr-row:first-child { border-top: none; }
+.corr-main { flex: 1; min-width: 0; word-break: break-word; }
+.corr-row del { color: var(--danger); }

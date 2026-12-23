@@ -166,6 +166,9 @@
               <button data-export="csv">CSV（Excel）</button>
               <button id="packageBtn" class="primary" title="ZIP：錄音檔、逐字稿 CSV、會議記錄 Markdown（含重點整理）">⬇ 下載資料包</button>
             </div>
+            <div class="group">
+              <button id="corrBtn" title="記住你改過的錯字，之後的新逐字稿自動訂正（與 Meeting Hub 共用，只存在這台電腦）">📖 訂正資料庫</button>
+            </div>
           </div>
           <div class="ai-actions">
             <button id="polishBtn" class="ai">✨ AI 潤稿</button>
@@ -293,6 +296,18 @@
       <div class="dialog-actions">
         <button value="cancel">取消</button>
         <button value="ok" class="primary">開始整理</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 訂正資料庫 -->
+  <dialog id="corrDialog" class="wide">
+    <form method="dialog">
+      <h2>📖 訂正資料庫</h2>
+      <p class="muted small">修改逐字稿的文字後（離開那一段時），會記住你改正的錯字；之後新的逐字稿遇到相同的句子或前後文會自動訂正，並標示「自動訂正」，可以按「還原原文」。資料只存在這台電腦，和 Meeting Hub 共用，不會傳到 OpenAI。數字、標點、大幅改寫不會被記住。</p>
+      <div id="corrList" class="corr-list"></div>
+      <div class="dialog-actions">
+        <button value="cancel">關閉</button>
       </div>
     </form>
   </dialog>

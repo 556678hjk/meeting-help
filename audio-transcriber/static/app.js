@@ -912,8 +912,9 @@ function colorOf(sid) {
 function renderMeta() {
   const r = doc();
   const n = speakerIds().length;
+  const fixes = r === current.result ? r.segments.reduce((a, s) => a + autoFixes(s).length, 0) : 0;
   $('vMeta').textContent = `長度 ${fmtTime(r.duration)} · ${r.segments.length} 段` +
-    (r.diarized ? ` · ${n} 位發言人` : ' · 未分辨發言人');
+    (r.diarized ? ` · ${n} 位發言人` : ' · 未分辨發言人') + (fixes ? ` · 自動訂正 ${fixes} 處` : '');
 }
 
 function renderSpeakers() {
@@ -1031,8 +1032,33 @@ function renderSegments() {
 
     const text = el('div', { className: 'text', contentEditable: 'plaintext-only', textContent: s.text, spellcheck: false });
     text.oninput = () => { s.text = text.textContent; scheduleSave(ver); };
+    // 改完一段（離開這段）才算確認的訂正，記到訂正資料庫；打字中的自動儲存不學
+    let editStart = s.text;
+    text.onfocus = () => { editStart = s.text; };
+    text.onblur = () => {
+      if (ver === 'original' && s.text !== editStart) { editStart = s.text; scheduleSave(ver, i); flushSave().catch(() => {}); }
+    };
+    const cell = el('div', { className: 'seg-cell' }, text);
+    if (ver === 'original' && autoFixes(s).length && typeof s.asr_text === 'string') {
+      const undo = el('button', { className: 'fix-undo', textContent: '還原原文', title: '改回語音辨識的原文；之後這筆自動訂正不會再套用在相同情況' });
+      const note = el('div', { className: 'auto-fix' },
+        el('span', { className: 'fix-badge', textContent: `自動訂正 ${autoFixes(s).length}`,
+          title: autoFixes(s).map((f) => `${f.old} → ${f.new}`).join('\n') }),
+        el('span', { className: 'muted small', textContent: `原文：${s.asr_text}` }), undo);
+      undo.onclick = () => {
+        s.text = s.asr_text;
+        text.textContent = s.text;
+        editStart = s.text;
+        delete s.auto_corrections;
+        note.remove();
+        renderMeta();
+        scheduleSave(ver, i);
+        flushSave().catch(() => {});
+      };
+      cell.append(note);
+    }
 
-    const row = el('div', { className: 'seg' }, time, sel, text);
+    const row = el('div', { className: 'seg' }, time, sel, cell);
     row.dataset.i = i;
     row.style.borderLeftColor = colorOf(s.speaker);
     box.append(row);
@@ -1040,17 +1066,23 @@ function renderSegments() {
 }
 
 const pendingSaves = {}; // version → 儲存函式
-function scheduleSave(version = 'original') {
+const pendingLearn = {}; // version → 改完、要記到訂正資料庫的段落編號
+function scheduleSave(version = 'original', learnIndex = null) {
   $('saveState').textContent = '尚未儲存…';
   clearTimeout(saveTimer);
   const { id } = current;
   const data = version === 'polished' ? current.polished : current.result;
+  if (learnIndex != null && version === 'original') (pendingLearn[version] ||= new Set()).add(learnIndex);
   pendingSaves[version] = async () => {
     delete pendingSaves[version];
+    const learnSet = pendingLearn[version];
+    delete pendingLearn[version];
+    const learnParam = learnSet && learnSet.size ? `&learn=${[...learnSet].join(',')}` : '';
     try {
-      await api(`/api/jobs/${id}/result?version=${version}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-      if (current && current.id === id) $('saveState').textContent = '✓ 已儲存';
+      const r = await api(`/api/jobs/${id}/result?version=${version}${learnParam}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      if (current && current.id === id) $('saveState').textContent = '✓ 已儲存' + learnedText(r.corrections);
     } catch (e) {
+      if (learnSet) for (const k of learnSet) (pendingLearn[version] ||= new Set()).add(k); // 下次儲存成功時再記
       $('saveState').textContent = '儲存失敗：' + e.message;
       throw e;
     }
@@ -1145,3 +1177,50 @@ function download(text, filename) {
 loadPrompts().catch(() => {});
 loadInfo().then(checkKeys).catch(() => { $('deviceInfo').textContent = '無法連線到伺服器'; });
 refreshJobs();
+
+// ---------------------------------------------------------------- 訂正資料庫（與 Meeting Hub 共用）
+function autoFixes(s) { return Array.isArray(s && s.auto_corrections) ? s.auto_corrections : []; }
+function learnedText(c) {
+  if (!c) return '';
+  if (c.error) return `（${c.error}）`;
+  const parts = [];
+  if (c.learned) parts.push(`記住 ${c.learned} 筆訂正`);
+  if (c.rejected) parts.push(`停止套用 ${c.rejected} 筆被還原的自動訂正`);
+  return parts.length ? `（訂正資料庫：${parts.join('，')}）` : '';
+}
+const CORR_KIND = { utterance: '整句', context: '前後文', phrase: '詞語' };
+const CORR_STATUS = { active: '使用中', disabled: '已停用', inactive: '已無依據', rejected: '已被還原，不套用', conflict: '有衝突，不套用' };
+async function renderCorrections() {
+  const box = $('corrList');
+  let rules;
+  try { rules = (await api('/api/corrections')).rules || []; } catch (e) { box.textContent = '無法讀取訂正資料庫：' + e.message; return; }
+  box.textContent = '';
+  if (!rules.length) { box.append(el('p', { className: 'muted', textContent: '尚無訂正紀錄。修改逐字稿的文字後，會自動記住改過的錯字。' })); return; }
+  for (const r of rules) {
+    const toggle = el('input', { type: 'checkbox', checked: r.enabled, title: '啟用這筆訂正' });
+    toggle.onchange = async () => {
+      toggle.disabled = true;
+      try { await api(`/api/corrections/${r.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: toggle.checked }) }); }
+      catch (e) { toggle.checked = !toggle.checked; alert(e.message); }
+      await renderCorrections();
+    };
+    const del = el('button', { className: 'item-del', textContent: '刪除', title: '刪除這筆訂正' });
+    del.onclick = async () => {
+      if (!confirm('刪除這筆訂正？之後不會再自動套用，也不會再記住相同的修改。已產生的逐字稿不受影響。')) return;
+      try { await api(`/api/corrections/${r.id}`, { method: 'DELETE' }); } catch (e) { alert(e.message); }
+      await renderCorrections();
+    };
+    const where = r.kind === 'context' ? `：${r.left}［${r.old}］${r.right}` : '';
+    box.append(el('div', { className: 'corr-row' },
+      el('div', { className: 'corr-main' },
+        el('div', {}, el('del', { textContent: r.old }), ' → ', el('b', { textContent: r.new })),
+        el('div', { className: 'muted small', textContent:
+          `${CORR_KIND[r.kind] || r.kind}${where}｜${CORR_STATUS[r.status] || r.status}｜學習 ${r.support} 次・自動訂正 ${r.applied} 次${r.rejected ? `・被還原 ${r.rejected} 次` : ''}` })),
+      el('label', { className: 'check' }, toggle, '啟用'), del));
+  }
+}
+$('corrBtn').onclick = async () => {
+  $('corrList').textContent = '正在載入…';
+  $('corrDialog').showModal();
+  await renderCorrections();
+};

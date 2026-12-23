@@ -43,8 +43,8 @@ MAX_SEGMENTS = 100_000
 MAX_SEGMENT_TEXT_LEN = 100_000
 MAX_MINUTES_LEN = 1_000_000
 
-_SEGMENT_KEYS = {"text", "speaker", "start", "end", "segment_id", "start_time", "end_time", "speaker_id", "language", "is_final", "translation", "translation_language"}
-_PAYLOAD_KEYS = {"segments", "filename", "duration", "language", "diarized", "speakers", "schema_version", "session_id", "title", "created_at", "updated_at", "status", "asr_provider", "translate", "record_audio", "audio_file", "usage", "notes", "duration_seconds", "complete", "error"}
+_SEGMENT_KEYS = {"text", "speaker", "start", "end", "segment_id", "start_time", "end_time", "speaker_id", "language", "is_final", "translation", "translation_language", "asr_text", "auto_corrections"}
+_PAYLOAD_KEYS = {"segments", "filename", "duration", "language", "diarized", "speakers", "schema_version", "session_id", "title", "created_at", "updated_at", "status", "asr_provider", "translate", "record_audio", "audio_file", "usage", "notes", "duration_seconds", "complete", "error", "auto_correction"}
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS meetings (

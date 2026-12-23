@@ -5,7 +5,7 @@ import hashlib,json,sqlite3,uuid,subprocess,threading,tempfile
 from fastapi import HTTPException,UploadFile,File,Form
 import requests
 from dotenv import dotenv_values
-from hub_app import app,BASE,DATA,JOBS,store,get_meeting,MAX
+from hub_app import app,BASE,DATA,JOBS,store,get_meeting,MAX,with_corrections
 from workflow import saved_wave,check,save_option,live_mode,local_call,LIVE
 ENV=BASE.parent/"audio-transcriber"/".env"
 UPLOADS=DATA/"paid-audio"
@@ -112,6 +112,8 @@ def worker(mid,jid,src,language,diarize,filename):
         seg=segments_from(data,diarize)
         if not seg:raise ValueError("No speech identified")
         payload={"segments":seg,"filename":filename,"diarized":diarize,"asr_provider":"openai","usage":usage}
+        # Shared local correction memory (rules themselves are never sent to the API).
+        payload=with_corrections(mid,"batch",jid,payload);seg=payload["segments"]
         # Keep speech recognition even if the summary fails.
         v=store.import_transcript(mid,"batch",jid,payload)
         booking(mid,jid,stage="summarizing",version=v["version_id"])

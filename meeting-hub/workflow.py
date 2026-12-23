@@ -5,7 +5,7 @@ from datetime import datetime
 from fastapi import HTTPException, WebSocket
 from fastapi.responses import FileResponse, StreamingResponse
 import requests, websockets
-from hub_app import app, BASE, DATA, JOBS, store, headers, local_call, get_meeting, rows, recording, closing, sqlite3, lock, AUDIO, LIVE
+from hub_app import app, BASE, DATA, JOBS, store, headers, local_call, get_meeting, rows, recording, closing, sqlite3, lock, AUDIO, LIVE, with_corrections
 from starlette.datastructures import UploadFile, Headers
 
 with closing(sqlite3.connect(JOBS)) as c,c:
@@ -183,6 +183,7 @@ def finish(mid:str,sid:str):
     if live_mode(mid,sid)=="paid":
         from paid_mode import save_live_usage
         save_live_usage(mid,sid,s.get("usage",{}))
+    s=with_corrections(mid,"live",sid,s)  # shared correction memory; replayed on re-import
     r=store.import_transcript(mid,"live",sid,s)
     return {"session":s["status"],"version":r,"summary":None if live_mode(mid,sid)=="paid" else extractive(s),"audio":bool(saved_wave(mid,sid) or s.get("audio_file")),"audio_truncated":bool(save_option(mid,sid)[1])}
 @app.get("/api/meetings/{mid}/live/{sid}/audio")
@@ -249,5 +250,5 @@ def ai_notes(mid:str,sid:str,body:dict):
     save_live_usage(mid,sid,result.get("usage",{}))
     notes=result.get("notes")
     if not isinstance(notes,dict):raise HTTPException(502,"AI 未回傳會議重點")
-    store.import_transcript(mid,"live",sid,result)
+    store.import_transcript(mid,"live",sid,with_corrections(mid,"live",sid,result))
     return {"notes":notes}

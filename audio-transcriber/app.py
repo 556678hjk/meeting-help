@@ -27,6 +27,8 @@ import polisher
 import transcriber
 
 BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE.parent / "shared"))
+import correction_memory as cm  # noqa: E402  與 Meeting Hub 共用的「訂正資料庫」（只存在本機，不會傳到 API）
 DATA = BASE / "data" / "jobs"
 CONFIG = BASE / "config.json"
 DATA.mkdir(parents=True, exist_ok=True)
@@ -235,6 +237,7 @@ def worker() -> None:
                 progress=progress,
             )
             result["filename"] = job["filename"]
+            result = apply_corrections(jid, result)
             write_json(job_dir(jid) / "result.json", result)
             job.update(status="done", stage="完成", progress=1, finished=time.time(),
                        duration=result["duration"])
@@ -473,6 +476,43 @@ def job_status(jid: str):
 
 
 RESULT_FILES = {"original": "result.json", "polished": "result.polished.json"}  # 原始逐字稿 / AI 潤稿版
+# 機器辨識結果（含自動訂正）的固定副本：學習人工訂正時用來比較，不會被編輯覆蓋
+MACHINE_FILE = "result.machine.json"
+
+
+def apply_corrections(jid: str, result: dict) -> dict:
+    """新辨識完成的逐字稿：套用訂正資料庫裡已確認的訂正（原文保留在每段的 asr_text）。"""
+    try:
+        result = cm.memory().apply_payload(result, source_app="audio", doc_key="audio:" + jid,
+                                           language=result.get("language"))
+    except (cm.CorrectionMemoryError, ValueError, TypeError) as e:
+        print(f"訂正資料庫暫時無法使用，這次沒有自動訂正：{e}")
+    write_json(job_dir(jid) / MACHINE_FILE, result)
+    return result
+
+
+def snapshot_machine(jid: str) -> None:
+    """舊的工作沒有機器辨識副本：第一次儲存前，先把目前的逐字稿留下來當比較基準。"""
+    d = job_dir(jid)
+    if not (d / MACHINE_FILE).exists() and (d / RESULT_FILES["original"]).exists():
+        shutil.copyfile(d / RESULT_FILES["original"], d / MACHINE_FILE)
+
+
+def learn_corrections(jid: str, body: dict, indices: set[int]) -> dict | None:
+    """把使用者確認過（改完離開）的段落文字記到訂正資料庫（只比較文字，不含發言人名字；AI 潤稿版不學）。"""
+    try:
+        machine = json.loads((job_dir(jid) / MACHINE_FILE).read_text("utf-8"))
+        segs, finals = machine.get("segments") or [], body["segments"]
+        if len(segs) != len(finals):
+            return {"error": "段落數量和原始辨識不同，這次沒有記住訂正"}
+        scope = cm.detect_scope(machine.get("language"),
+                                [s.get("text", "") for s in segs if isinstance(s, dict)])
+        items = [(str(i), m, f["text"]) for i, (m, f) in enumerate(zip(segs, finals))
+                 if i in indices and isinstance(m, dict) and isinstance(f, dict) and isinstance(f.get("text"), str)]
+        return cm.memory().learn("audio", "audio:" + jid, scope, items)
+    except (OSError, ValueError, TypeError, cm.CorrectionMemoryError) as e:
+        print(f"訂正資料庫暫時無法使用：{e}")
+        return {"error": "訂正資料庫暫時無法使用；逐字稿已儲存"}
 
 
 def result_path(jid: str, version: str) -> Path:
@@ -491,16 +531,59 @@ def job_result(jid: str, version: str = "original"):
 
 
 @app.put("/api/jobs/{jid}/result")
-def save_result(jid: str, body: dict, version: str = "original"):
+def save_result(jid: str, body: dict, version: str = "original", learn: str = ""):
+    """learn=段落編號（逗號分隔）：使用者改完這些段落的文字（離開該段）時，把確認的修改記到訂正資料庫。"""
+    if learn and not re.fullmatch(r"\d{1,6}(,\d{1,6}){0,999}", learn):
+        raise HTTPException(400, "錯誤的段落編號")
     if version == "polished" and polishing(get_job(jid)):
         raise HTTPException(409, "AI 潤稿進行中，完成後才能修改")
     get_job(jid)
     if not isinstance(body.get("segments"), list) or not isinstance(body.get("speakers"), dict):
         raise HTTPException(400, "資料格式錯誤")
+    for seg in body["segments"]:  # 被改掉的自動訂正不再標示（asr_text 原文保留）
+        if isinstance(seg, dict) and isinstance(seg.get("text"), str) and seg.get("auto_corrections"):
+            cm.prune_auto_corrections(seg, seg["text"])
+    if version == "original":
+        snapshot_machine(jid)
     try:
         write_json(result_path(jid, version), body)
     except UnicodeEncodeError:
         raise HTTPException(400, "內容含有無效的字元，沒有儲存")
+    out = {"ok": True}
+    if learn and version == "original":
+        out["corrections"] = learn_corrections(jid, body, {int(x) for x in learn.split(",")})
+    return out
+
+
+# ---------------------------------------------------------------- 訂正資料庫（與 Meeting Hub 共用）
+@app.get("/api/corrections")
+def corrections_list():
+    try:
+        return {"rules": cm.memory().list_rules()}
+    except cm.CorrectionMemoryError as e:
+        raise HTTPException(503, str(e)) from e
+
+
+@app.patch("/api/corrections/{rid}")
+def corrections_toggle(rid: int, body: dict):
+    if not isinstance(body.get("enabled"), bool):
+        raise HTTPException(400, "資料格式錯誤")
+    try:
+        return cm.memory().set_enabled(rid, body["enabled"])
+    except KeyError:
+        raise HTTPException(404, "找不到這筆訂正") from None
+    except cm.CorrectionMemoryError as e:
+        raise HTTPException(503, str(e)) from e
+
+
+@app.delete("/api/corrections/{rid}")
+def corrections_delete(rid: int):
+    try:
+        cm.memory().delete_rule(rid)
+    except KeyError:
+        raise HTTPException(404, "找不到這筆訂正") from None
+    except cm.CorrectionMemoryError as e:
+        raise HTTPException(503, str(e)) from e
     return {"ok": True}
 
 
