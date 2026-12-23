@@ -110,13 +110,19 @@ class AudioRecorder:
         self.q.put(None)
         if self.thread:
             self.thread.join(timeout)
+        # 不用 communicate()：stdin 已經由 _pump 關掉，macOS / Linux 版的 communicate()
+        # 會先 flush stdin，丟出「flush of closed file」。改成等 ffmpeg 結束再讀 stderr。
         try:
-            _, err = self.proc.communicate(timeout=timeout)
+            self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait()
             self.error = self.error or "錄音檔收尾逾時，最後一段可能不完整"
         else:
             if self.proc.returncode != 0 and not self.error:
+                err = self.proc.stderr.read() if self.proc.stderr else b""
                 self.error = "錄音檔壓縮失敗：" + (err or b"").decode("utf-8", "replace").strip()[:200]
+        if self.proc.stderr:
+            self.proc.stderr.close()
         self.proc = None
         return self.error
